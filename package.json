@@ -1,0 +1,25 @@
+{
+  "name": "prms",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Phone Rental Management System - Android Enterprise device and rental management",
+  "scripts": {
+    "install:all": "npm install && npm --prefix server install && npm --prefix client install",
+    "dev": "concurrently -n server,client -c cyan,magenta \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
+    "build": "npm --prefix client run build",
+    "start": "npm --prefix server run start",
+    "db:generate": "npm --prefix server run db:generate",
+    "db:migrate": "npm --prefix server run db:migrate",
+    "db:deploy": "npm --prefix server run db:deploy",
+    "db:seed": "npm --prefix server run db:seed",
+    "test": "npm --prefix server test",
+    "test:all": "npm --prefix server test && npm --prefix client run test",
+    "setup:db": "npm --prefix server run db:deploy && npm --prefix server run db:seed"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

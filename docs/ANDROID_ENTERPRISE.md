@@ -1,0 +1,212 @@
+# Android Enterprise provider (Android Management API)
+
+This document explains how PRMS controls real rental phones, what Google requires before
+that works, and how to set it up and troubleshoot it. It also lists what PRMS deliberately
+does **not** do.
+
+> Google's products, eligibility rules, quotas and console layouts change over time. Treat
+> this page as a practical guide written from the Android Management API's public behaviour;
+> always confirm the current requirements in Google's official documentation and Google Cloud
+> console before relying on them for a business rollout.
+
+---
+
+## 1. What the real provider is
+
+PRMS talks directly to Google's **Android Management API** using a Google Cloud service
+account. Google's own built-in **Android Device Policy** app (the device policy controller)
+does the on-device work. PRMS does not ship its own agent, does not need root, and does not
+install anything on the renter's phone beyond what Google's zero-touch/factory-reset
+enrollment does.
+
+- The phones are **company-owned** and enrolled as **fully managed devices** (device owner
+  mode). Fully managed devices are intended for devices used exclusively for work / rental,
+  not for personal use.
+- Enrollment happens during the phone's initial setup wizard by **scanning a QR code** that
+  PRMS obtains from Google. The phone must be **factory reset** first; enrollment wipes user
+  data.
+- A policy is a set of app rules. PRMS currently manages:
+  - per-app `installType`: `BLOCKED` or `AVAILABLE` (apps to block vs apps the renter may
+    install from the managed Play Store);
+  - Play Store mode: `WHITELIST` (strict allowlist) or `BLACKLIST` (blocklist);
+  - untrusted app installs: `DISALLOW_INSTALL` (strict) or `ALLOW_INSTALL_DEVICE_WIDE`
+    (non-strict);
+  - optional `managedConfiguration` JSON on `ALLOWED` apps.
+
+PRMS does not configure kiosk mode, location reporting, network/VPN, password policies,
+certificate installation, camera/microphone toggles or remote wipe. Anything not listed
+above is not sent to Google. That is intentional: the product scope is "which apps may be
+used on a rental phone", nothing more.
+
+## 2. Eligibility, approval and quotas (do not assume automatic access)
+
+Google, not PRMS, controls who can create an enterprise and how much they can use the API.
+Before promising real-device control to a shop, check all of the following with Google:
+
+1. **Google Cloud project** — you need your own Google Cloud project with the **Android
+   Management API enabled**. The API itself has no per-device licence fee, but the project
+   is subject to Google Cloud terms and quotas.
+2. **Sign-up account eligibility** — creating an enterprise uses Google's sign-up flow and
+   a Google account that is not already tied to an Android Enterprise. A Google Workspace
+   account is typical for a business; whether a personal Google account is accepted depends
+   on Google's current rules. A single Google account can normally only manage a limited
+   number of enterprises, and Google limits how many enterprise sign-ups an account or
+   project can create. Treat sign-up access as something to verify, not a given.
+3. **Production use / scale** — the Android Management API is usable by developers and
+   organisations for their own fleets, but Google can apply review, quota and acceptable-use
+   restrictions, and can require a quota increase for larger device counts or request
+   volumes. Request quotas in the Google Cloud console and wait for approval before a large
+   rollout.
+4. **EMM-specific features are a separate approval** — if you later want features that
+   belong to the **Android Enterprise EMM program** (for example Google Play EMM APIs such
+   as private app publishing, managed Play iframe integration, zero-touch reseller
+   integration or advanced OEM config), Google requires an EMM partnership/approval. PRMS
+   does not use any of those APIs, and being able to call the Android Management API does
+   **not** imply EMM approval.
+5. **Device availability and OEM rules** — use Google-certified Android devices. Many
+   manufacturers and carriers impose their own restrictions on device-owner provisioning;
+   some low-cost or grey-market devices cannot be enrolled. Verify with your supplier before
+   buying a rental fleet.
+6. **Organisation policies / consent** — fully managed enrollment makes the device
+   organisation-owned. Inform renters and staff clearly; in some jurisdictions employment
+   or privacy law requires a written policy. PRMS is a policy-enforcement tool for rental
+   phones, not an employee-monitoring tool.
+
+If any of these are not satisfied, stay in DEMO mode. PRMS will not bypass them, and the
+real provider will show honest `NOT_CONFIGURED` / `FAILED` / `PENDING` states rather than
+claiming success.
+
+## 3. Credentials and setup checklist
+
+### What you need
+
+- [ ] A Google Cloud project (note its **project ID**, e.g. `my-rental-shop-123456`).
+- [ ] The **Android Management API** enabled on that project (APIs & Services → Library).
+- [ ] A **service account** in the project with a downloaded **JSON key**. Grant it
+      permission to call the Android Management API (for example the Android Management
+      API user role offered in IAM, or a custom role containing `androidmanagement.*`
+      permissions; exact predefined role names can change, so check the IAM console).
+- [ ] A public HTTPS **callback URL** for the Google sign-up flow (for local testing only,
+      `http://localhost` is accepted by PRMS's validation — Google itself redirects the
+      browser to it).
+- [ ] A Google account for the sign-up wizard that is eligible under section 2.
+- [ ] Rental phones: Google-certified, Android 6.0+ (newer is better; QR provisioning is
+      supported from Android 7.0 for fully managed devices), **factory reset**, with no
+      existing Google accounts or other device-owner management.
+- [ ] A `PROVIDER_ENCRYPTION_KEY` set in `server/.env` before saving any credentials.
+
+### Step-by-step in PRMS
+
+1. Sign in as administrator and open **Settings → Device provider**.
+2. In **Android Enterprise connection**, paste the full service-account JSON. PRMS validates
+   it, encrypts it with AES-256-GCM and stores only the ciphertext. It never sends the key
+   back to the browser. Set/confirm the **project ID** (read from the JSON when present).
+3. If you already have an enterprise (e.g. `enterprises/LC01234567`), enter its **enterprise
+   name** and click **Save & verify**. PRMS calls `GET enterprises/{id}` and only reports
+   "Connected" if Google answers successfully.
+4. If you do not have an enterprise yet, use **Start Google sign-up**:
+   - PRMS calls `signupUrls.create` with your project ID and callback URL and returns a
+     Google sign-up URL.
+   - Open that URL, choose the Google account, complete the wizard (organisation name,
+     etc.). Google redirects to your callback URL with an `enterpriseToken` query parameter.
+   - PRMS's settings page pre-fills the token if you return to `/settings?enterpriseToken=…`
+     and removes it from the address bar. If your callback goes elsewhere, copy the token
+     value from the URL manually.
+   - Paste the token and click **Complete sign-up**. PRMS calls `enterprises.create` and
+     stores the resulting `enterprises/LC…` name.
+   - Click **Verify connection**.
+5. Once verified you can switch **Active provider** to **Android Enterprise**. Switching
+   only affects *newly registered* devices; existing DEMO devices stay simulated.
+6. Register each real phone while Android Enterprise is the active provider (Devices →
+   Register device), open its detail page, and click **Generate enrollment QR**. The QR is
+   valid for **1 hour** and is one-time use. The page also shows the token expiry.
+7. Factory reset the phone, tap the welcome screen's six times in the same spot to start
+   QR provisioning (on many devices: tap the same point on the welcome screen repeatedly),
+   connect to Wi-Fi, then scan the QR code. Google's Android Device Policy provisions the
+   device as fully managed and applies the assigned policy (if any).
+8. Back in PRMS click **Check enrollment**. PRMS looks up the remote device by the
+   `additionalData` marker (our device ID), enrollment token name or serial number. When it
+   matches, the device shows **Enrolled** and its real state/last report time.
+9. Assign a policy and click **Sync now**. The result shows **Synced** only when Google's
+   device resource reports that it has applied the same policy name at the policy version
+   PRMS published. Until then it stays **Pending**.
+
+### How PRMS identifies and maps things
+
+| PRMS | Android Management API |
+| --- | --- |
+| Local policy UUID | Remote policy name `enterprises/{enterprise}/policies/{policyId}` |
+| Policy version (integer) | Remote policy `version` (assigned by Google on each PATCH) |
+| Device policy `appliedVersion` | Remote device `appliedPolicyVersion` when `appliedPolicyName` matches |
+| Enrollment / online status | Remote device `state`, `lastStatusReportTime`, `lastPolicySyncTime` |
+| `ONLINE` | Enrolled, in an active state, and seen within `ONLINE_THRESHOLD_MINUTES` (default 15) |
+| Enrollment token | `enterprise/enrollmentTokens` (`duration: 3600s`, `oneTimeOnly: true`, `additionalData: device.id`, personal usage disallowed) |
+| ALLOWED app | `applications[].installType = AVAILABLE` |
+| BLOCKED app | `applications[].installType = BLOCKED` |
+| Strict allowlist on | `playStoreMode = WHITELIST`, `advancedSecurityOverrides.untrustedAppsPolicy = DISALLOW_INSTALL` |
+| Strict allowlist off | `playStoreMode = BLACKLIST`, `advancedSecurityOverrides.untrustedAppsPolicy = ALLOW_INSTALL_DEVICE_WIDE` |
+| Managed configuration | `applications[].managedConfiguration` (only sent for ALLOWED apps) |
+
+Sync sequence for one device (`POST /api/devices/:id/sync`):
+
+1. `PATCH enterprises/{ent}/policies/{id}?updateMask=applications,playStoreMode,advancedSecurityOverrides.untrustedAppsPolicy`
+   with the mapped body; Google returns the new policy `version`.
+2. `PATCH enterprises/{ent}/devices/{deviceId}?updateMask=policyName` to assign the policy.
+3. `GET` the device resource and compare `appliedPolicyName`, `appliedPolicyVersion` and
+   state.
+4. Only if the device confirms the policy name and a version **at least** the published
+   version while in `ACTIVE`/`PROVISIONING` state does PRMS record `SYNCED`. Otherwise it
+   records `PENDING` with an explanatory message. Any error is recorded as `FAILED` with
+   the provider's message; a missing configuration/enterprise is `NOT_CONFIGURED`.
+
+`AVAILABLE` means the renter *may* install the app from the managed Play Store; it does not
+silently force-install apps. If you need an app present out of the box, install it on the
+phone while configuring the rental, or extend the provider to use `FORCE_INSTALLED`.
+
+## 4. Status reference
+
+| Status | Meaning |
+| --- | --- |
+| `NOT_CONFIGURED` | Android provider has no usable credentials/enterprise, or the device belongs to DEMO/unmanaged. Nothing was sent to Google. |
+| `PENDING` | The policy was saved/published but the device has not confirmed it yet (or was never synced). |
+| `SYNCED` | The Android Management API reports the device applied this policy at the published version. Real devices only. |
+| `FAILED` | The provider returned an error (permissions, quota, invalid policy, device not enrolled, network…). The message is stored and shown. |
+| `DEMO_SIMULATED` | DEMO provider only. Never displayed as "synced"; always marked as a simulation. |
+
+## 5. Troubleshooting
+
+| Symptom | Likely cause / fix |
+| --- | --- |
+| Saving the service-account JSON fails validation | Paste the complete downloaded JSON key (`type: service_account`, `client_email`, `private_key`). Re-download the key if it was truncated. |
+| Verify fails with 403 / "Could not authenticate" | Android Management API not enabled on the project; service account lacks Android Management permissions; key revoked. Check Google Cloud IAM and API Library. |
+| Verify fails with 404 | Enterprise name does not exist in this project or was mistyped. Enterprise names look like `enterprises/LC01234567`. |
+| Google sign-up says the account is already managed or not eligible | Use a Google account not already bound to an Android Enterprise, or bind the existing enterprise name manually. See section 2. |
+| "Complete sign-up" returns 409 `SIGNUP_NOT_STARTED` | The pending sign-up was lost (e.g. server restarted after a database reset, or credentials were changed). Start the sign-up flow again. |
+| QR code expires before use | Tokens last 1 hour and are single-use. Generate a new QR code on the device page. |
+| Phone does not pick up the QR | Phone was not factory reset, is not Google-certified, has an existing account/device owner, or the QR was scanned with a normal camera app instead of the setup wizard's QR provisioner. |
+| Device stays **Pending** after sync | The phone is offline or has not checked in yet. Bring it online on Wi-Fi, tap **Refresh status** / sync again. A newly created policy version also takes a little time to reach the device. |
+| Policy shows **Failed** with a Google error | Read the message on the device page/activity log. Common causes: quota exceeded (429), invalid app package or managed-configuration value (400), device removed from the enterprise (404). |
+| App is allowed but cannot be installed | The app must be available in managed Google Play for the enterprise's country/account. System/OEM apps behave differently; blocking system packages can be rejected or ignored by Android. |
+| All syncs end `NOT_CONFIGURED` | Android Enterprise is not the active provider for that device, or credentials/enterprise were removed. A device's provider is fixed at registration. |
+| Created an enterprise but devices show `UNMANAGED` | Those devices were registered before a provider existed or belong to another provider. Register the real phone while Android Enterprise mode is active. |
+
+## 6. Privacy and acceptable use
+
+PRMS and this provider integration are limited to application policy on fully managed,
+company-owned rental phones. The policies PRMS creates do not request location, do not read
+messages or accounts, do not capture screens or keystrokes, and do not grant camera or
+microphone access to the shop. Do not extend the project to do those things. Tell renters
+what is enforced (a short written notice is recommended), keep their personal accounts off
+rental phones, and return devices to a clean state between rentals.
+
+## 7. Extending the provider
+
+`server/src/services/deviceManagement/androidEnterprise.provider.js` is the only file that
+talks to Google. Useful extension points:
+
+- Add more AM policy fields (kiosk, password quality, camera disabled, etc.) in `syncPolicy`
+  and include them in `updateMask`; mirror the settings in the policy schema/editor.
+- Add `FORCE_INSTALLED` support if you want PRMS to push a base set of apps.
+- Add device actions (lock, reset, delete) as explicit admin-confirmed operations; note
+  that factory reset deletes renter data and needs a clear confirmation flow.
+- Keep the rule: never report `SYNCED` without a confirming read from Google.

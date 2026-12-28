@@ -1,0 +1,311 @@
+// Phone Rental Management System (PRMS) database schema
+// PostgreSQL + Prisma ORM
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum AdminRole {
+  ADMIN
+}
+
+enum ManagementProvider {
+  UNMANAGED
+  DEMO
+  ANDROID_MANAGEMENT
+}
+
+enum EnrollmentStatus {
+  NOT_ENROLLED
+  PENDING
+  ENROLLED
+  FAILED
+}
+
+enum ConnectionStatus {
+  ONLINE
+  OFFLINE
+  UNKNOWN
+}
+
+enum DeviceAvailability {
+  AVAILABLE
+  RENTED
+  MAINTENANCE
+}
+
+enum SyncStatus {
+  NOT_CONFIGURED
+  PENDING
+  SYNCED
+  FAILED
+  DEMO_SIMULATED
+}
+
+enum AppAccess {
+  ALLOWED
+  BLOCKED
+}
+
+enum RentalStatus {
+  AVAILABLE
+  RENTED
+  RETURNED
+  MAINTENANCE
+}
+
+enum ProviderType {
+  DEMO
+  ANDROID_MANAGEMENT
+}
+
+model Admin {
+  id           String    @id @default(uuid()) @db.Uuid
+  name         String    @db.VarChar(120)
+  email        String    @unique @db.VarChar(190)
+  passwordHash String    @db.VarChar(255)
+  role         AdminRole @default(ADMIN)
+  isActive     Boolean   @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  sessions       Session[]
+  auditLogs      AuditLog[]
+  policies       AppPolicy[] @relation("PolicyCreatedBy")
+  rentalsCreated Rental[]    @relation("RentalCreatedBy")
+
+  @@map("admins")
+}
+
+model Session {
+  id        String    @id @default(uuid()) @db.Uuid
+  adminId   String    @db.Uuid
+  tokenHash String    @unique @db.VarChar(64)
+  expiresAt DateTime
+  revokedAt DateTime?
+  ipAddress String?   @db.VarChar(64)
+  userAgent String?   @db.VarChar(500)
+  createdAt DateTime  @default(now())
+
+  admin Admin @relation(fields: [adminId], references: [id], onDelete: Cascade)
+
+  @@index([adminId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model Device {
+  id                    String              @id @default(uuid()) @db.Uuid
+  deviceCode            String              @unique @db.VarChar(24)
+  name                  String              @db.VarChar(120)
+  model                 String              @db.VarChar(120)
+  androidVersion        String              @db.VarChar(40)
+  serialNumber          String?             @unique @db.VarChar(80)
+  notes                 String?             @db.Text
+  managementProvider    ManagementProvider  @default(UNMANAGED)
+  providerDeviceName    String?             @unique @db.VarChar(255)
+  enrollmentStatus      EnrollmentStatus    @default(NOT_ENROLLED)
+  connectionStatus      ConnectionStatus    @default(UNKNOWN)
+  availability          DeviceAvailability  @default(AVAILABLE)
+  lastSyncAt            DateTime?
+  lastStatusReportAt    DateTime?
+  enrollmentTokenName   String?             @db.VarChar(255)
+  enrollmentTokenExpiresAt DateTime?
+  enrollmentQrData      String?             @db.Text
+  failureReason         String?             @db.Text
+  archivedAt            DateTime?
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+
+  groups       DeviceGroupMember[]
+  devicePolicy DevicePolicy?
+  rentals      Rental[]
+
+  @@index([managementProvider])
+  @@index([enrollmentStatus])
+  @@index([connectionStatus])
+  @@index([availability])
+  @@index([archivedAt])
+  @@map("devices")
+}
+
+model DeviceGroup {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique @db.VarChar(120)
+  description String?  @db.Text
+  policyId    String?  @db.Uuid
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  policy  AppPolicy?          @relation("GroupDefaultPolicy", fields: [policyId], references: [id], onDelete: SetNull)
+  members DeviceGroupMember[]
+
+  @@index([policyId])
+  @@map("device_groups")
+}
+
+model DeviceGroupMember {
+  deviceId  String   @db.Uuid
+  groupId   String   @db.Uuid
+  createdAt DateTime @default(now())
+
+  device Device      @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  group  DeviceGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@id([deviceId, groupId])
+  @@index([groupId])
+  @@map("device_group_members")
+}
+
+model Application {
+  id          String   @id @default(uuid()) @db.Uuid
+  packageName String   @unique @db.VarChar(200)
+  appName     String   @db.VarChar(120)
+  category    String?  @db.VarChar(80)
+  description String?  @db.Text
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  policyApplications PolicyApplication[]
+
+  @@map("applications")
+}
+
+model AppPolicy {
+  id              String   @id @default(uuid()) @db.Uuid
+  name            String   @unique @db.VarChar(120)
+  description     String?  @db.Text
+  strictAllowlist Boolean  @default(true)
+  version         Int      @default(1)
+  createdById     String?  @db.Uuid
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  createdBy    Admin?             @relation("PolicyCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  applications PolicyApplication[]
+  devices      DevicePolicy[]
+  groups       DeviceGroup[]      @relation("GroupDefaultPolicy")
+
+  @@index([createdById])
+  @@map("app_policies")
+}
+
+model PolicyApplication {
+  id                   String    @id @default(uuid()) @db.Uuid
+  policyId             String    @db.Uuid
+  applicationId        String    @db.Uuid
+  access               AppAccess
+  managedConfiguration Json?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  policy      AppPolicy   @relation(fields: [policyId], references: [id], onDelete: Cascade)
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Restrict)
+
+  @@unique([policyId, applicationId])
+  @@index([policyId])
+  @@index([applicationId])
+  @@map("policy_applications")
+}
+
+model DevicePolicy {
+  id                    String     @id @default(uuid()) @db.Uuid
+  deviceId              String     @unique @db.Uuid
+  policyId              String     @db.Uuid
+  desiredVersion        Int
+  appliedVersion        Int?
+  providerPolicyName    String?    @db.VarChar(255)
+  providerPolicyVersion String?    @db.VarChar(64)
+  syncStatus            SyncStatus @default(NOT_CONFIGURED)
+  syncMessage           String?    @db.Text
+  lastAttemptAt         DateTime?
+  lastSyncedAt          DateTime?
+  createdAt             DateTime   @default(now())
+  updatedAt             DateTime   @updatedAt
+
+  device Device    @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  policy AppPolicy @relation(fields: [policyId], references: [id], onDelete: Restrict)
+
+  @@index([policyId])
+  @@index([syncStatus])
+  @@map("device_policies")
+}
+
+model Rental {
+  id                 String       @id @default(uuid()) @db.Uuid
+  referenceNumber    String       @unique @db.VarChar(40)
+  deviceId           String       @db.Uuid
+  customerName       String       @db.VarChar(120)
+  customerContact    String?      @db.VarChar(120)
+  startDate          DateTime
+  expectedReturnDate DateTime
+  actualReturnDate   DateTime?
+  status             RentalStatus @default(RENTED)
+  notes              String?      @db.Text
+  createdById        String?      @db.Uuid
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  device    Device @relation(fields: [deviceId], references: [id], onDelete: Restrict)
+  createdBy Admin? @relation("RentalCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([deviceId])
+  @@index([status])
+  @@index([startDate])
+  @@index([expectedReturnDate])
+  @@map("rentals")
+}
+
+model AuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  adminId     String?  @db.Uuid
+  action      String   @db.VarChar(80)
+  entityType  String?  @db.VarChar(60)
+  entityId    String?  @db.VarChar(120)
+  description String   @db.Text
+  metadata    Json?
+  ipAddress   String?  @db.VarChar(64)
+  userAgent   String?  @db.VarChar(500)
+  createdAt   DateTime @default(now())
+
+  admin Admin? @relation(fields: [adminId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([adminId])
+  @@index([action])
+  @@index([entityType, entityId])
+  @@map("audit_logs")
+}
+
+model ProviderConfiguration {
+  id                    String       @id @default(uuid()) @db.Uuid
+  provider              ProviderType @unique
+  enterpriseName        String?      @db.VarChar(120)
+  projectId             String?      @db.VarChar(120)
+  callbackUrl           String?      @db.VarChar(500)
+  credentialCiphertext  String?      @db.Text
+  credentialEmail       String?      @db.VarChar(190)
+  pendingSignupName     String?      @db.VarChar(255)
+  pendingSignupUrl      String?      @db.Text
+  pendingCallbackUrl    String?      @db.VarChar(500)
+  lastVerifiedAt        DateTime?
+  lastError             String?      @db.Text
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+
+  @@map("provider_configurations")
+}
+
+model Setting {
+  key       String   @id @db.VarChar(80)
+  value     Json
+  updatedAt DateTime @updatedAt
+
+  @@map("settings")
+}
