@@ -31,6 +31,30 @@ const apiLimiter = rateLimit({
   },
 });
 
+/**
+ * Decide whether a browser Origin may call the API.
+ *
+ * Allowed when:
+ *  - there is no Origin header (curl, server-to-server, same-origin navigations), or
+ *  - the origin is listed in CLIENT_ORIGIN (e.g. the Vite dev server), or
+ *  - the origin matches the host that served the request. This last case matters
+ *    in single-origin deployments: browsers send an Origin header even on
+ *    same-origin ES module scripts and fetch calls, so blocking `http://localhost:5000`
+ *    when CLIENT_ORIGIN only lists the dev server would break the bundled SPA.
+ */
+export function isTrustedOrigin(req, origin) {
+  if (!origin) return true;
+  if (env.clientOrigins.includes(origin)) return true;
+  const host = req.get('host');
+  if (!host) return false;
+  try {
+    const parsed = new URL(origin);
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.host === host;
+  } catch {
+    return false;
+  }
+}
+
 export function createApp() {
   const app = express();
   app.disable('x-powered-by');
@@ -59,16 +83,18 @@ export function createApp() {
   );
 
   app.use(
-    cors({
-      origin(origin, callback) {
-        // Same-origin requests and non-browser clients have no Origin header.
-        if (!origin || env.clientOrigins.includes(origin)) return callback(null, true);
-        return callback(new AppError(403, 'CORS_NOT_ALLOWED', 'This origin is not allowed to access the API.'));
-      },
-      credentials: true,
-      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization'],
-      maxAge: 600,
+    cors((req, callback) => {
+      const origin = req.get('origin');
+      if (isTrustedOrigin(req, origin)) {
+        return callback(null, {
+          origin: true,
+          credentials: true,
+          methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+          allowedHeaders: ['Content-Type', 'Authorization'],
+          maxAge: 600,
+        });
+      }
+      return callback(new AppError(403, 'CORS_NOT_ALLOWED', 'This origin is not allowed to access the API.'));
     }),
   );
 
@@ -76,11 +102,12 @@ export function createApp() {
   app.use(cookieParser());
 
   // Basic CSRF defense in depth: state-changing browser requests must come
-  // from a configured frontend origin. Session cookies are also SameSite=Strict.
+  // from a configured frontend origin or from the same origin that served the
+  // app. Session cookies are also SameSite=Strict.
   app.use('/api', (req, _res, next) => {
     if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
     const origin = req.get('origin');
-    if (origin && !env.clientOrigins.includes(origin)) {
+    if (origin && !isTrustedOrigin(req, origin)) {
       return next(new AppError(403, 'ORIGIN_NOT_ALLOWED', 'Cross-origin state changes are not allowed.'));
     }
     return next();

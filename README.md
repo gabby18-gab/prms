@@ -293,7 +293,7 @@ Verified in this workspace (Windows, Node 26.15.1, PostgreSQL 17):
 
 | Suite | Result | What it covers |
 | --- | --- | --- |
-| `server/tests/api.test.js` + `providers.test.js` (`npm test` in `server/`) | **27 / 27 pass** | Auth, cookies, CSRF/origin checks, rate limiting, device CRUD, application catalog, policy CRUD + assignment, honest sync statuses, update cascade, groups, rentals, retirement rules, audit logs, settings, provider config validation, Android provider unit behaviour. |
+| `server/tests/api.test.js` + `providers.test.js` (`npm test` in `server/`) | **28 / 28 pass** | Auth, cookies, CSRF/origin checks (including same-origin SPA requests), rate limiting, device CRUD, application catalog, policy CRUD + assignment, honest sync statuses, update cascade, groups, rentals, retirement rules, audit logs, settings, provider config validation, Android provider unit behaviour. |
 | `server/scripts/smoke-e2e.mjs` against a clone of the seeded database | **37 / 37 steps pass** | Full HTTP flow over a real running server: SPA + headers, auth, register → enroll → assign → sync → groups → policy versioning → rental lifecycle → retire rules → settings → provider errors → logout. |
 | Headless Chrome UI walkthrough (Playwright driving real Chrome against the built SPA) | **18 / 18 scenarios pass**, 0 unexpected console/page errors, 0 unexpected HTTP errors | Login + validation, dashboard, device list/filter/register, detail + demo enrollment + assign + sync, edit modal, group creation, policy list/editor, rentals create + return, activity log expansion, settings tabs, provider JSON validation, 404, sign-out protection, mobile drawer. |
 | `client/tests/format.test.js` (`npm run test` in `client/`) | **8 / 8 pass** | Pure client helpers (overdue logic, date input formatting, package validation, labels). |
@@ -325,8 +325,9 @@ npm test
 - **Input validation:** Zod schemas on every write and list query, returning `422` with
   per-field details; Prisma parameterised queries everywhere (no raw SQL with user input).
 - **Transport / browser hardening:** Helmet with a strict Content-Security-Policy, no
-  `X-Powered-By`, CORS allowlist driven by `CLIENT_ORIGIN`, and an origin check that rejects
-  cross-origin state-changing requests with `403`.
+  `X-Powered-By`, CORS allowlist driven by `CLIENT_ORIGIN` plus the API's own origin (so the
+  bundled single-origin SPA works without listing its own URL), and an origin check that
+  rejects cross-origin state-changing requests with `403`.
 - **Rate limiting:** global API limiter and a stricter login limiter (per IP).
 - **Secrets at rest:** the Google service-account JSON is encrypted with AES-256-GCM using
   `PROVIDER_ENCRYPTION_KEY`; API responses only ever expose non-secret metadata (credential

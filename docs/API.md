@@ -10,8 +10,10 @@ endpoints; there is no private API.
 - **IDs:** UUID strings.
 - **Dates:** ISO 8601 strings in responses; date inputs (`startDate`, `expectedReturnDate`,
   `actualReturnDate`) accept `YYYY-MM-DD` or an ISO timestamp.
-- **CSRF:** browser requests with an `Origin` header not listed in `CLIENT_ORIGIN` are
-  rejected on state-changing methods (`403 ORIGIN_NOT_ALLOWED` / CORS). Non-browser clients
+- **CSRF / CORS:** browser requests are trusted when their `Origin` is listed in
+  `CLIENT_ORIGIN` **or** matches the host that served the request (same-origin, which is how
+  the bundled SPA calls the API). Other origins are rejected (`403 ORIGIN_NOT_ALLOWED` on
+  state-changing methods, `403 CORS_NOT_ALLOWED` from the CORS layer). Non-browser clients
   without an `Origin` header are allowed.
 
 ## Errors

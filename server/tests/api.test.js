@@ -111,6 +111,40 @@ test('blocks cross-origin state changes and unknown CORS origins', async () => {
   await agent.delete(`/api/devices/${state.originDeviceId}`).expect(200);
 });
 
+test('allows same-origin browser requests even when CLIENT_ORIGIN lists only another origin', async () => {
+  // A single-origin deployment (API serving the built SPA) receives Origin headers
+  // on same-origin module scripts and fetch calls. They must not be rejected just
+  // because CLIENT_ORIGIN only names the Vite dev server.
+  const asset = await agent
+    .get('/assets/app.js')
+    .set('Host', 'prms.test')
+    .set('Origin', 'http://prms.test')
+    .expect((res) => assert.notEqual(res.status, 403));
+  assert.notEqual(asset.body?.error?.code, 'CORS_NOT_ALLOWED');
+
+  const sameOrigin = await agent
+    .post('/api/devices')
+    .set('Host', 'prms.test')
+    .set('Origin', 'http://prms.test')
+    .send({ name: 'Same Origin Phone', model: 'Test Model', androidVersion: '14', deviceCode: 'SAME-01' })
+    .expect(201);
+  assert.equal(sameOrigin.headers['access-control-allow-origin'], 'http://prms.test');
+  await agent
+    .delete(`/api/devices/${sameOrigin.body.device.id}`)
+    .set('Host', 'prms.test')
+    .set('Origin', 'http://prms.test')
+    .expect(200);
+
+  // A different host remains blocked even though the scheme is http.
+  const otherHost = await agent
+    .post('/api/devices')
+    .set('Host', 'prms.test')
+    .set('Origin', 'http://evil.test')
+    .send({ name: 'Evil Phone', model: 'X', androidVersion: '14' })
+    .expect(403);
+  assert.ok(['CORS_NOT_ALLOWED', 'ORIGIN_NOT_ALLOWED'].includes(otherHost.body.error.code));
+});
+
 test('starts with an empty real dashboard', async () => {
   const res = await agent.get('/api/dashboard').expect(200);
   assert.equal(res.body.stats.totalDevices, 0);
