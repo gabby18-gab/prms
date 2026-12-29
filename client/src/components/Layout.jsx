@@ -135,20 +135,15 @@ function SidebarContent({ onNavigate }) {
             <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">Device provider</p>
           </div>
           <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
-            {provider.isDemo ? (
-              <>
-                <span className="font-semibold text-violet-300">DEMO mode.</span> New phones are simulation-only; no
-                real device is controlled.
-              </>
-            ) : provider.androidConfigured ? (
+            {provider.androidConfigured ? (
               <>
                 <span className="font-semibold text-indigo-300">Android Enterprise.</span> New phones are managed with
                 the Android Management API.
               </>
             ) : (
               <>
-                <span className="font-semibold text-red-300">Android Enterprise</span> is active but not verified.
-                Finish setup in Settings.
+                <span className="font-semibold text-amber-300">Android Enterprise</span> is not connected yet. Finish
+                setup in Settings to enroll and manage real phones.
               </>
             )}
           </p>
@@ -203,17 +198,13 @@ export default function Layout() {
     };
   }, [mobileOpen]);
 
-  const providerPill = provider.isDemo ? (
-    <Badge tone="violet" title="Demo provider: simulation only, no real device control">
-      DEMO mode
-    </Badge>
-  ) : provider.androidConfigured ? (
+  const providerPill = provider.androidConfigured ? (
     <Badge tone="indigo" title={provider.androidEnterpriseName || 'Android Enterprise'}>
       Android Enterprise
     </Badge>
   ) : (
-    <Badge tone="red" title="Android Enterprise is active but not configured">
-      Provider not verified
+    <Badge tone="amber" title="Android Enterprise is not connected to Google yet">
+      Setup required
     </Badge>
   );
 

@@ -14,6 +14,8 @@ process.env.NODE_ENV = 'test';
 process.env.DATABASE_URL = TEST_DB;
 process.env.CLIENT_ORIGIN = 'http://localhost:5173';
 process.env.SEED_DEMO_DATA = 'false';
+delete process.env.ENABLE_DEMO_MODE;
+delete process.env.ANDROID_MANAGEMENT_API_BASE;
 process.env.COOKIE_SECURE = 'false';
 process.env.SESSION_TTL_HOURS = '12';
 
@@ -91,6 +93,10 @@ test('logs in with an HttpOnly SameSite=Strict session cookie', async () => {
 
   const me = await agent.get('/api/auth/me').expect(200);
   assert.equal(me.body.admin.email, ADMIN_EMAIL);
+  assert.equal(me.body.provider.activeProvider, 'ANDROID_MANAGEMENT');
+  assert.equal(me.body.provider.isDemo, false);
+  assert.equal(me.body.provider.demoEnabled, false);
+  assert.equal(me.body.provider.androidConfigured, false);
   state.adminId = me.body.admin.id;
 });
 
@@ -151,8 +157,9 @@ test('starts with an empty real dashboard', async () => {
   assert.equal(res.body.stats.onlineDevices, 0);
   assert.equal(res.body.stats.pendingPolicyUpdates, 0);
   assert.equal(res.body.stats.activeRestrictions, 0);
-  assert.equal(res.body.provider.activeProvider, 'DEMO');
-  assert.equal(res.body.provider.isDemo, true);
+  assert.equal(res.body.provider.activeProvider, 'ANDROID_MANAGEMENT');
+  assert.equal(res.body.provider.isDemo, false);
+  assert.equal(res.body.provider.androidConfigured, false);
   assert.deepEqual(res.body.attention, []);
 });
 
@@ -171,7 +178,7 @@ test('registers, validates, lists, updates and reads devices', async () => {
     })
     .expect(201);
   assert.equal(first.body.device.deviceCode, 'PHONE-001');
-  assert.equal(first.body.device.managementProvider, 'DEMO');
+  assert.equal(first.body.device.managementProvider, 'ANDROID_MANAGEMENT');
   assert.equal(first.body.device.enrollmentStatus, 'NOT_ENROLLED');
   assert.equal(first.body.device.availability, 'AVAILABLE');
   state.device1 = first.body.device;
@@ -304,7 +311,7 @@ test('creates and updates an application policy blocking Roblox and allowing app
   state.policy = updated.body.policy;
 });
 
-test('assigns a policy to one device, keeps it pending until confirmed, then marks demo sync as simulated only', async () => {
+test('assigns a policy to one device, keeps it pending until synced, and never fakes success when Google is not connected', async () => {
   const assigned = await agent
     .post(`/api/policies/${state.policy.id}/assign`)
     .send({ deviceIds: [state.device1.id], groupIds: [], syncNow: false })
@@ -313,6 +320,7 @@ test('assigns a policy to one device, keeps it pending until confirmed, then mar
   assert.equal(assigned.body.assignment.syncResults.length, 0);
 
   let detail = await agent.get(`/api/devices/${state.device1.id}`).expect(200);
+  assert.equal(detail.body.device.managementProvider, 'ANDROID_MANAGEMENT');
   assert.equal(detail.body.device.policy.assignment.syncStatus, 'PENDING');
   assert.equal(detail.body.device.policy.assignment.appliedVersion, null);
   assert.equal(detail.body.device.policy.assignment.desiredVersion, 2);
@@ -323,24 +331,24 @@ test('assigns a policy to one device, keeps it pending until confirmed, then mar
 
   let dashboard = await agent.get('/api/dashboard').expect(200);
   assert.equal(dashboard.body.stats.pendingPolicyUpdates, 1);
-  assert.equal(dashboard.body.stats.demoSimulatedPolicies, 0);
   assert.equal(dashboard.body.stats.syncedPolicies, 0);
   assert.equal(dashboard.body.stats.activeRestrictions, 1);
 
+  // No service-account key / enterprise is stored yet, so sync must report
+  // NOT_CONFIGURED rather than a fake "Applied".
   const synced = await agent.post(`/api/devices/${state.device1.id}/sync`).send({}).expect(200);
-  assert.equal(synced.body.result.syncStatus, 'DEMO_SIMULATED');
-  assert.equal(synced.body.result.simulated, true);
-  assert.equal(synced.body.result.appliedVersion, 2);
-  assert.match(synced.body.result.message, /DEMO ONLY/);
-  assert.equal(synced.body.device.policy.assignment.syncStatus, 'DEMO_SIMULATED');
+  assert.equal(synced.body.result.syncStatus, 'NOT_CONFIGURED');
+  assert.equal(synced.body.result.simulated, false);
+  assert.equal(synced.body.result.appliedVersion, null);
+  assert.match(synced.body.result.message, /not configured|Settings/i);
+  assert.equal(synced.body.device.policy.assignment.syncStatus, 'NOT_CONFIGURED');
 
   detail = await agent.get(`/api/devices/${state.device1.id}/policies`).expect(200);
-  assert.equal(detail.body.syncStatus, 'DEMO_SIMULATED');
-  assert.notEqual(detail.body.syncStatus, 'SYNCED');
+  assert.equal(detail.body.syncStatus, 'NOT_CONFIGURED');
 
   dashboard = await agent.get('/api/dashboard').expect(200);
   assert.equal(dashboard.body.stats.pendingPolicyUpdates, 0);
-  assert.equal(dashboard.body.stats.demoSimulatedPolicies, 1);
+  assert.equal(dashboard.body.stats.notConfiguredPolicies, 1);
   assert.equal(dashboard.body.stats.syncedPolicies, 0);
   assert.equal(dashboard.body.stats.activeRestrictions, 1);
   assert.equal(dashboard.body.stats.activeAllowedRules, 3);
@@ -348,9 +356,7 @@ test('assigns a policy to one device, keeps it pending until confirmed, then mar
   assert.equal(dashboard.body.stats.totalDevices, 3);
 });
 
-test('never fakes Android Enterprise success: unconfigured provider yields PENDING then NOT_CONFIGURED', async () => {
-  await prisma.device.update({ where: { id: state.device2.id }, data: { managementProvider: 'ANDROID_MANAGEMENT' } });
-
+test('unconfigured Android Enterprise blocks enrollment and status honestly', async () => {
   const assign = await agent
     .post(`/api/policies/${state.policy.id}/assign`)
     .send({ deviceIds: [state.device2.id], syncNow: false })
@@ -368,16 +374,21 @@ test('never fakes Android Enterprise success: unconfigured provider yields PENDI
   const status = await agent.get(`/api/devices/${state.device2.id}/status`).expect(503);
   assert.equal(status.body.error.code, 'PROVIDER_NOT_CONFIGURED');
 
-  const activate = await agent.put('/api/settings/provider/active').send({ provider: 'ANDROID_MANAGEMENT' }).expect(503);
-  assert.equal(activate.body.error.code, 'PROVIDER_NOT_CONFIGURED');
+  // Android Enterprise can be selected even before credentials exist.
+  const activate = await agent.put('/api/settings/provider/active').send({ provider: 'ANDROID_MANAGEMENT' }).expect(200);
+  assert.equal(activate.body.activeProvider, 'ANDROID_MANAGEMENT');
+
+  // The optional DEMO simulation is disabled by default.
+  const demo = await agent.put('/api/settings/provider/active').send({ provider: 'DEMO' }).expect(409);
+  assert.equal(demo.body.error.code, 'DEMO_MODE_DISABLED');
 
   const dashboard = await agent.get('/api/dashboard').expect(200);
-  assert.equal(dashboard.body.stats.notConfiguredPolicies, 1);
+  assert.equal(dashboard.body.stats.notConfiguredPolicies, 2);
   assert.equal(dashboard.body.stats.syncedPolicies, 0);
   assert.ok(dashboard.body.attention.some((d) => d.id === state.device2.id));
 });
 
-test('updating a policy marks assigned managed devices as pending again until re-synced', async () => {
+test('updating a policy bumps desiredVersion; devices that never synced stay NOT_CONFIGURED', async () => {
   const updated = await agent
     .put(`/api/policies/${state.policy.id}`)
     .send({
@@ -396,18 +407,20 @@ test('updating a policy marks assigned managed devices as pending again until re
   assert.equal(updated.body.policy.version, 3);
   state.policy = updated.body.policy;
 
+  // Neither device has ever reached Google, so an update must not pretend they are pending a push.
   const d1 = await agent.get(`/api/devices/${state.device1.id}`).expect(200);
-  assert.equal(d1.body.device.policy.assignment.syncStatus, 'PENDING');
+  assert.equal(d1.body.device.policy.assignment.syncStatus, 'NOT_CONFIGURED');
   assert.equal(d1.body.device.policy.assignment.desiredVersion, 3);
-  assert.equal(d1.body.device.policy.assignment.appliedVersion, 2);
+  assert.equal(d1.body.device.policy.assignment.appliedVersion, null);
 
   const dashboard = await agent.get('/api/dashboard').expect(200);
-  assert.equal(dashboard.body.stats.pendingPolicyUpdates, 1);
+  assert.equal(dashboard.body.stats.pendingPolicyUpdates, 0);
+  assert.equal(dashboard.body.stats.notConfiguredPolicies, 2);
   assert.equal(dashboard.body.stats.activeRestrictions, 2);
 
   const synced = await agent.post(`/api/devices/${state.device1.id}/sync`).send({}).expect(200);
-  assert.equal(synced.body.result.syncStatus, 'DEMO_SIMULATED');
-  assert.equal(synced.body.result.appliedVersion, 3);
+  assert.equal(synced.body.result.syncStatus, 'NOT_CONFIGURED');
+  assert.equal(synced.body.result.appliedVersion, null);
 });
 
 test('device group CRUD, membership and cascading policy assignment', async () => {
@@ -465,27 +478,21 @@ test('cannot delete a policy that is still assigned', async () => {
   assert.equal(missing.body.error.code, 'NOT_FOUND');
 });
 
-test('Demo enrollment is explicitly simulated and never reported as real', async () => {
+test('enrollment and live status require a connected Android Enterprise provider', async () => {
   const before = await agent.get('/api/dashboard').expect(200);
-  const enrolled = await agent.post(`/api/devices/${state.device1.id}/enrollment`).send({}).expect(200);
-  assert.equal(enrolled.body.simulated, true);
-  assert.equal(enrolled.body.enrolled, true);
-  assert.match(enrolled.body.message, /DEMO ONLY/);
-  assert.equal(enrolled.body.device.enrollmentStatus, 'ENROLLED');
-  assert.equal(enrolled.body.device.connectionStatus, 'ONLINE');
-  assert.ok(enrolled.body.device.providerDeviceName.startsWith('demo://'));
 
-  const afterEnroll = await agent.get('/api/dashboard').expect(200);
-  assert.equal(afterEnroll.body.stats.enrolledDevices, before.body.stats.enrolledDevices + 1);
-  assert.ok(afterEnroll.body.stats.onlineDevices >= 1);
+  const enrolled = await agent.post(`/api/devices/${state.device1.id}/enrollment`).send({}).expect(503);
+  assert.equal(enrolled.body.error.code, 'PROVIDER_NOT_CONFIGURED');
 
-  const status = await agent.get(`/api/devices/${state.device1.id}/status`).expect(200);
-  assert.equal(status.body.status.simulated, true);
-  assert.equal(status.body.status.connectionStatus, 'ONLINE');
+  const status = await agent.get(`/api/devices/${state.device1.id}/status`).expect(503);
+  assert.equal(status.body.error.code, 'PROVIDER_NOT_CONFIGURED');
 
-  const refresh = await agent.post(`/api/devices/${state.device1.id}/enrollment/refresh`).send({}).expect(200);
-  assert.equal(refresh.body.simulated, true);
-  assert.equal(refresh.body.found, true);
+  const refresh = await agent.post(`/api/devices/${state.device1.id}/enrollment/refresh`).send({}).expect(503);
+  assert.equal(refresh.body.error.code, 'PROVIDER_NOT_CONFIGURED');
+
+  const afterAttempt = await agent.get('/api/dashboard').expect(200);
+  assert.equal(afterAttempt.body.stats.enrolledDevices, before.body.stats.enrolledDevices);
+  assert.equal(afterAttempt.body.stats.onlineDevices, before.body.stats.onlineDevices);
 });
 
 test('rental lifecycle updates device availability and blocks conflicting rentals', async () => {
@@ -689,7 +696,9 @@ test('settings: profile, password change, other-session revocation, shop and res
   assert.equal(bundle.body.security.cookieHttpOnly, true);
   assert.equal(bundle.body.security.cookieSameSite, 'Strict');
   assert.ok(bundle.body.security.activeSessions >= 2);
-  assert.equal(bundle.body.provider.activeProvider, 'DEMO');
+  assert.equal(bundle.body.provider.activeProvider, 'ANDROID_MANAGEMENT');
+  assert.equal(bundle.body.provider.demoEnabled, false);
+  assert.equal(bundle.body.provider.demo.available, false);
 
   const revoke = await agent.post('/api/settings/sessions/revoke-others').send({}).expect(200);
   assert.ok(revoke.body.revokedCount >= 1);
@@ -731,18 +740,19 @@ test('provider settings encrypt credentials, never return secrets, and require v
   const verify = await agent.post('/api/settings/provider/android/verify').send({}).expect(503);
   assert.equal(verify.body.error.code, 'PROVIDER_NOT_CONFIGURED');
 
-  const activate = await agent.put('/api/settings/provider/active').send({ provider: 'ANDROID_MANAGEMENT' }).expect(503);
-  assert.equal(activate.body.error.code, 'PROVIDER_NOT_CONFIGURED');
+  // Android Enterprise stays selectable before the enterprise is bound.
+  const activate = await agent.put('/api/settings/provider/active').send({ provider: 'ANDROID_MANAGEMENT' }).expect(200);
+  assert.equal(activate.body.activeProvider, 'ANDROID_MANAGEMENT');
+
+  // The optional DEMO simulation cannot be activated unless ENABLE_DEMO_MODE=true.
+  const demo = await agent.put('/api/settings/provider/active').send({ provider: 'DEMO' }).expect(409);
+  assert.equal(demo.body.error.code, 'DEMO_MODE_DISABLED');
 
   const complete = await agent
     .post('/api/settings/provider/android/complete-signup')
     .send({ enterpriseToken: 'fake-token-not-from-google' })
     .expect(409);
   assert.equal(complete.body.error.code, 'SIGNUP_NOT_STARTED');
-
-  // Demo can always be explicitly re-activated and new devices are clearly labelled.
-  const demo = await agent.put('/api/settings/provider/active').send({ provider: 'DEMO' }).expect(200);
-  assert.equal(demo.body.activeProvider, 'DEMO');
 
   const noSecretInSettings = await agent.get('/api/settings').expect(200);
   const text = JSON.stringify(noSecretInSettings.body);
@@ -776,8 +786,8 @@ test('audit logs are paginated, filterable, and contain no secrets or passwords'
   const filtered = await agent.get('/api/audit-logs').query({ action: 'POLICY_SYNC', limit: 100 }).expect(200);
   assert.ok(filtered.body.total >= 3);
   assert.ok(filtered.body.items.every((entry) => entry.action === 'POLICY_SYNC'));
-  assert.ok(filtered.body.items.some((entry) => entry.metadata?.syncStatus === 'DEMO_SIMULATED'));
   assert.ok(filtered.body.items.some((entry) => entry.metadata?.syncStatus === 'NOT_CONFIGURED'));
+  assert.ok(!filtered.body.items.some((entry) => entry.metadata?.syncStatus === 'DEMO_SIMULATED'));
 
   const page = await agent.get('/api/audit-logs').query({ page: 1, limit: 5 }).expect(200);
   assert.equal(page.body.items.length, 5);

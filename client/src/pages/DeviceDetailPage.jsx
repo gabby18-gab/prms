@@ -19,7 +19,6 @@ import {
   Trash2,
   Unlink,
   Users,
-  Wifi,
 } from 'lucide-react';
 import { api, errorMessage } from '../lib/api.js';
 import { cx, formatDate, formatDateTime, isOverdue, timeAgo } from '../lib/format.js';
@@ -179,7 +178,7 @@ function AssignPolicyModal({ open, onClose, device, onAssigned }) {
       open={open}
       onClose={submitting ? undefined : onClose}
       title={`Assign policy to ${device?.deviceCode}`}
-      description="The device shows Pending sync until the policy is confirmed. Demo devices are only simulated."
+      description="The device stays Pending sync until Android Enterprise confirms the phone has applied the policy."
       hideClose={submitting}
       footer={
         <>
@@ -239,11 +238,9 @@ function AssignPolicyModal({ open, onClose, device, onAssigned }) {
             <span>
               <span className="block text-sm font-medium text-slate-800">Synchronize immediately</span>
               <span className="mt-0.5 block text-xs leading-relaxed text-slate-500">
-                {device?.managementProvider === 'DEMO'
-                  ? 'Runs the demo simulation. No real phone is contacted.'
-                  : device?.managementProvider === 'ANDROID_MANAGEMENT'
-                    ? 'Publishes the policy to Android Enterprise and checks whether the phone confirmed it.'
-                    : 'This device is unmanaged, so the policy will stay Not configured.'}
+                {device?.managementProvider === 'ANDROID_MANAGEMENT'
+                  ? 'Publishes the policy to the Android Management API and checks whether the phone confirmed it. Stays Pending until the phone applies it.'
+                  : 'This device is not enrolled with Android Enterprise, so the policy will stay Not configured until it is re-registered as a managed device.'}
               </span>
             </span>
           </label>
@@ -430,7 +427,6 @@ export default function DeviceDetailPage() {
   }
 
   const archived = Boolean(device.archivedAt);
-  const isDemo = device.managementProvider === 'DEMO';
   const isAndroid = device.managementProvider === 'ANDROID_MANAGEMENT';
   const isUnmanaged = device.managementProvider === 'UNMANAGED';
   const policy = device.policy;
@@ -490,13 +486,6 @@ export default function DeviceDetailPage() {
           <Alert tone="neutral" title={`Retired on ${formatDateTime(device.archivedAt)}`} icon={Info}>
             This device is no longer in active inventory. Its rental history and audit trail are preserved. Retired
             devices cannot be edited, enrolled, rented, or synchronized.
-          </Alert>
-        )}
-
-        {!archived && isDemo && (
-          <Alert tone="violet" icon={Info} title="DEMO device — simulation only">
-            This device is registered with the demo provider. Enrollment and policy results are simulated in PRMS and
-            are not applied to any real phone.
           </Alert>
         )}
 
@@ -577,7 +566,6 @@ export default function DeviceDetailPage() {
                   <div
                     className={cx(
                       'flex items-start gap-3 rounded-xl border px-4 py-3 text-[13px] leading-relaxed',
-                      assignment?.syncStatus === 'DEMO_SIMULATED' && 'border-violet-200 bg-violet-50 text-violet-950',
                       assignment?.syncStatus === 'SYNCED' && 'border-emerald-200 bg-emerald-50 text-emerald-900',
                       assignment?.syncStatus === 'PENDING' && 'border-amber-200 bg-amber-50 text-amber-950',
                       assignment?.syncStatus === 'FAILED' && 'border-red-200 bg-red-50 text-red-900',
@@ -591,8 +579,7 @@ export default function DeviceDetailPage() {
                     )}
                     <div className="min-w-0">
                       <p className="font-semibold">
-                        {assignment?.syncStatus === 'DEMO_SIMULATED' && 'Simulation only — not applied to a real phone'}
-                        {assignment?.syncStatus === 'SYNCED' && 'Applied and confirmed by the provider'}
+                        {assignment?.syncStatus === 'SYNCED' && 'Applied and confirmed by Android Enterprise'}
                         {assignment?.syncStatus === 'PENDING' && 'Waiting for synchronization'}
                         {assignment?.syncStatus === 'FAILED' && 'Synchronization failed'}
                         {assignment?.syncStatus === 'NOT_CONFIGURED' && 'Cannot be applied as configured'}
@@ -611,15 +598,11 @@ export default function DeviceDetailPage() {
                       <InfoRow label="Last attempt">{formatDateTime(assignment?.lastAttemptAt)}</InfoRow>
                     </div>
                     <div className="divide-y divide-slate-100">
-                      <InfoRow label={assignment?.providerPolicyName?.startsWith('demo://') ? 'Demo policy reference' : 'Provider policy'}>
+                      <InfoRow label="Provider policy">
                         {assignment?.providerPolicyName ? <Mono className="break-all">{assignment.providerPolicyName}</Mono> : '—'}
                       </InfoRow>
                       <InfoRow label="Provider version">{assignment?.providerPolicyVersion ?? '—'}</InfoRow>
-                      <InfoRow label="Last confirmed">
-                        {assignment?.syncStatus === 'DEMO_SIMULATED'
-                          ? `Simulated ${timeAgo(assignment.lastSyncedAt)}`
-                          : formatDateTime(assignment.lastSyncedAt)}
-                      </InfoRow>
+                      <InfoRow label="Last confirmed">{formatDateTime(assignment.lastSyncedAt)}</InfoRow>
                     </div>
                   </dl>
 
@@ -637,20 +620,13 @@ export default function DeviceDetailPage() {
               description={
                 isAndroid
                   ? 'Enroll the factory-reset phone as a fully managed Android Enterprise device.'
-                  : isDemo
-                    ? 'Demo enrollment is simulated locally and never contacts a phone.'
-                    : 'Unmanaged devices have no enrollment workflow.'
+                  : 'This device was registered before Android Enterprise was enabled, so it has no enrollment workflow. Register a new device to manage it.'
               }
               icon={QrCode}
               actions={
                 !archived &&
                 !isUnmanaged && (
                   <>
-                    {isDemo && device.enrollmentStatus !== 'ENROLLED' && (
-                      <Button icon={Smartphone} loading={enrolling} onClick={handleEnroll}>
-                        Simulate enrollment
-                      </Button>
-                    )}
                     {isAndroid && device.enrollmentStatus !== 'ENROLLED' && (
                       <Button
                         variant={showQr ? 'secondary' : 'primary'}
@@ -666,35 +642,13 @@ export default function DeviceDetailPage() {
                       icon={RefreshCw}
                       loading={checking}
                       onClick={handleCheckEnrollment}
-                      disabled={isDemo && device.enrollmentStatus !== 'ENROLLED'}
                     >
-                      {isDemo ? 'Refresh demo status' : 'Check enrollment'}
+                      Check enrollment
                     </Button>
                   </>
                 )
               }
             >
-              {isDemo && (
-                <div className="space-y-4">
-                  {device.enrollmentStatus === 'ENROLLED' ? (
-                    <Alert tone="violet" icon={CheckCircle2} title="Simulated enrollment complete (DEMO)">
-                      This unit is marked as enrolled in the local demo data. No real phone was enrolled or verified.
-                      {device.providerDeviceName && (
-                        <>
-                          {' '}
-                          Demo reference: <Mono>{device.providerDeviceName}</Mono>
-                        </>
-                      )}
-                    </Alert>
-                  ) : (
-                    <Alert tone="neutral" icon={Info} title="Not enrolled in the simulation">
-                      Click <span className="font-semibold">Simulate enrollment</span> to mark this demo unit as
-                      enrolled. Nothing is sent to a real phone.
-                    </Alert>
-                  )}
-                </div>
-              )}
-
               {isAndroid && (
                 <div className="space-y-4">
                   {device.enrollmentStatus === 'ENROLLED' ? (
@@ -847,12 +801,6 @@ export default function DeviceDetailPage() {
                 </InfoRow>
                 {device.notes && <InfoRow label="Notes">{device.notes}</InfoRow>}
               </dl>
-              {isDemo && !archived && (
-                <p className="mt-3 flex items-start gap-2 rounded-lg bg-violet-50 px-3 py-2 text-xs leading-relaxed text-violet-900 ring-1 ring-inset ring-violet-100">
-                  <Wifi className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  Connection and sync times for DEMO devices are simulated values, not live phone telemetry.
-                </p>
-              )}
             </SectionCard>
 
             <SectionCard
@@ -914,11 +862,7 @@ export default function DeviceDetailPage() {
         onClose={() => setUnassignOpen(false)}
         onConfirm={handleUnassign}
         title="Remove policy assignment?"
-        message={
-          isDemo
-            ? 'This removes the policy from this device in PRMS. Because this is a DEMO device, nothing on a real phone is affected.'
-            : 'This removes the policy assignment in PRMS. A policy already applied on the real phone stays on the device until a different policy is synchronized to it.'
-        }
+        message="This removes the policy assignment in PRMS. A policy already applied on the real phone stays on the device until a different policy is synchronized to it."
         confirmLabel="Remove assignment"
         variant="danger"
         loading={unassigning}

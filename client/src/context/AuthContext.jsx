@@ -4,8 +4,9 @@ import { api, setUnauthorizedHandler } from '../lib/api.js';
 const AuthContext = createContext(null);
 
 const EMPTY_PROVIDER = {
-  activeProvider: 'DEMO',
-  isDemo: true,
+  activeProvider: 'ANDROID_MANAGEMENT',
+  isDemo: false,
+  demoEnabled: false,
   androidConfigured: false,
   androidEnterpriseName: null,
   androidLastError: null,
@@ -13,10 +14,11 @@ const EMPTY_PROVIDER = {
 
 function normalizeProvider(provider) {
   if (!provider) return EMPTY_PROVIDER;
-  const activeProvider = provider.activeProvider || 'DEMO';
+  const activeProvider = provider.activeProvider || 'ANDROID_MANAGEMENT';
   return {
     activeProvider,
-    isDemo: provider.isDemo ?? activeProvider === 'DEMO',
+    isDemo: provider.isDemo ?? false,
+    demoEnabled: provider.demoEnabled ?? false,
     androidConfigured:
       provider.androidConfigured ?? Boolean(provider.android?.configured),
     androidEnterpriseName:

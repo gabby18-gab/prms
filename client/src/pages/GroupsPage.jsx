@@ -252,7 +252,7 @@ function GroupFormModal({ open, onClose, group, policies, devices, onSaved }) {
 
         <Checkbox
           label="Synchronize devices after saving"
-          description="Attempts to push the group's policy to members right away. Demo devices are only simulated; real devices are confirmed by Android Enterprise."
+          description="Publishes the group's policy to Android Enterprise right away. Each device is marked Applied only once the phone confirms the policy version."
           checked={form.syncNow}
           onChange={(event) => setForm((current) => ({ ...current, syncNow: event.target.checked }))}
           disabled={submitting}

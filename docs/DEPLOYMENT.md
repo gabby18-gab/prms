@@ -35,20 +35,19 @@ consumer is PostgreSQL and logs, not PRMS itself.
       on the server disk. Losing it makes saved Android credentials unreadable.
 - [ ] Set a strong, unique `ADMIN_PASSWORD` (or change the password after first sign-in).
       Never keep `Admin@12345!` on a reachable deployment.
-- [ ] Set `SEED_DEMO_DATA=false` for a new production database unless you explicitly want
-      labelled demo inventory for training. Seeding is a manual step either way.
-- [ ] Build the client with `VITE_SHOW_DEMO_HINT=false` (the Dockerfile does this).
+- [ ] Leave `ENABLE_DEMO_MODE=false` and `SEED_DEMO_DATA=false`. PRMS is real-device-only by
+      default: seeding creates the administrator, settings, the app catalog and starter
+      policies, and never creates simulated devices, groups or rentals.
 - [ ] Serve only over HTTPS. Set `NODE_ENV=production`, `COOKIE_SECURE=true`, `TRUST_PROXY=1`
       (adjust if your proxy chain is longer), and `CLIENT_ORIGIN=https://your-domain`.
 - [ ] Restrict PostgreSQL with a dedicated role/password and firewall rules.
 - [ ] Schedule database backups and test a restore once.
-- [ ] If you use the Android provider: complete the checklist in
-      [ANDROID_ENTERPRISE.md](ANDROID_ENTERPRISE.md) and verify the connection before
-      registering real phones.
-- [ ] About provider mode: existing `DEMO` devices remain simulated forever. Register real
-      phones only while Android Enterprise is active (+ verified). If you seeded demo data
-      into the production database, retire the demo devices afterwards; they are clearly
-      labelled `DEMO` and cannot touch Google.
+- [ ] Complete the checklist in [ANDROID_ENTERPRISE.md](ANDROID_ENTERPRISE.md) and verify
+      the Android Enterprise connection before registering real phones. Until Google is
+      connected, newly registered devices stay `Not enrolled` and policy syncs report
+      `Not configured` — nothing is simulated.
+- [ ] Confirm Google's current Permissible Usage policy and quotas allow your use case
+      (see ANDROID_ENTERPRISE.md section 2) before relying on production access.
 - [ ] Decide who can reach the admin UI. It is a single-admin console; put it behind your
       VPN/zero-trust proxy or IP allowlist if the shop does not need public access.
 
@@ -259,7 +258,9 @@ Production-critical values:
 | `COOKIE_SECURE` | `true` (also implied by `NODE_ENV=production`) |
 | `TRUST_PROXY` | `1` behind one proxy hop |
 | `CLIENT_ORIGIN` | `https://your-domain` (comma-separated if several) |
-| `SEED_DEMO_DATA` | `false` (unless you want labelled demo stock) |
+| `ENABLE_DEMO_MODE` | `false` (never enable in production) |
+| `SEED_DEMO_DATA` | `false` (only seeds the optional simulation inventory when `ENABLE_DEMO_MODE=true`) |
+| `DEVICE_PROVIDER` | `ANDROID_MANAGEMENT` |
 | `PROVIDER_ENCRYPTION_KEY` | 32 random bytes, base64, kept in secret storage |
 | `DATABASE_URL` | Dedicated DB user with a strong password, `sslmode=require` if remote |
 
@@ -297,9 +298,10 @@ pg_restore -h 127.0.0.1 -U prms -d prms_restore --no-owner backup.dump
 # Point a staging instance's DATABASE_URL at prms_restore and check the dashboard.
 ```
 
-Without `PROVIDER_ENCRYPTION_KEY`, the restored database still works for devices, rentals
-and DEMO mode, but saved Android credentials cannot be decrypted; re-save the JSON key in
-Settings to recover the Android provider.
+Without `PROVIDER_ENCRYPTION_KEY`, the restored database still works for inventory and
+rentals, but saved Android credentials cannot be decrypted, so devices stay `Not enrolled`
+and syncs report `Not configured`; re-save the JSON key in Settings to recover the Android
+Enterprise connection.
 
 ## 8. Upgrades and migrations
 

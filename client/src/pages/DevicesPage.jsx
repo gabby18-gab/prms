@@ -18,9 +18,9 @@ import {
 import {
   AvailabilityBadge,
   ConnectionBadge,
-  DemoModeNotice,
   EnrollmentBadge,
   ProviderBadge,
+  SetupPendingNotice,
   SyncStatusBadge,
 } from '../components/StatusBadges.jsx';
 import DeviceFormModal from '../components/DeviceFormModal.jsx';
@@ -155,7 +155,7 @@ export default function DevicesPage() {
       />
 
       <div className="space-y-5">
-        <DemoModeNotice provider={provider} />
+        <SetupPendingNotice provider={provider} />
 
         <Card className="p-4">
           <div className="flex flex-col gap-3">
@@ -177,7 +177,6 @@ export default function DevicesPage() {
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:w-auto lg:shrink-0">
                 <Select value={filters.provider} onChange={setFilter('provider')} aria-label="Filter by provider">
                   <option value="">All providers</option>
-                  <option value="DEMO">DEMO</option>
                   <option value="ANDROID_MANAGEMENT">Android Enterprise</option>
                   <option value="UNMANAGED">Unmanaged</option>
                 </Select>

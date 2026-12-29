@@ -8,8 +8,13 @@
  * the real HTTP API (the same endpoints the browser app calls), verifies the
  * SPA is served, and prints a pass/fail summary. It mutates data, so point it
  * at a disposable copy of the database (for example a clone of `prms`), never
- * at production. Credentials default to the seeded local demo account and can
- * be overridden with SMOKE_EMAIL / SMOKE_PASSWORD.
+ * at production. Credentials default to the seeded local administrator account
+ * and can be overridden with SMOKE_EMAIL / SMOKE_PASSWORD.
+ *
+ * PRMS runs in real Android Enterprise mode by default. Without Google service
+ * account credentials the smoke test verifies honest NOT_CONFIGURED / 503
+ * behaviour rather than simulated success. Run it against a server started
+ * with ENABLE_DEMO_MODE unset (the default).
  */
 import assert from 'node:assert/strict';
 
@@ -116,8 +121,8 @@ async function main() {
     const res = await request('POST', '/api/auth/login', { body: { email: EMAIL, password: PASSWORD } });
     assert.equal(res.data.admin.email, EMAIL);
     assert.ok(!('passwordHash' in res.data.admin), 'password hash leaked');
-    assert.equal(res.data.provider.activeProvider, 'DEMO');
-    assert.equal(res.data.provider.isDemo, true);
+    assert.equal(res.data.provider.activeProvider, 'ANDROID_MANAGEMENT');
+    assert.equal(res.data.provider.isDemo, false);
     const rawCookie = res.headers.getSetCookie().find((c) => c.startsWith('prms_session='));
     assert.ok(rawCookie, 'session cookie not set');
     assert.match(rawCookie, /HttpOnly/i);
@@ -127,7 +132,9 @@ async function main() {
   await step('GET /api/auth/me returns admin and provider summary', async () => {
     const res = await request('GET', '/api/auth/me');
     assert.equal(res.data.admin.email, EMAIL);
-    assert.equal(typeof res.data.provider.isDemo, 'boolean');
+    assert.equal(res.data.provider.activeProvider, 'ANDROID_MANAGEMENT');
+    assert.equal(res.data.provider.isDemo, false);
+    assert.equal(res.data.provider.demoEnabled, false);
   });
 
   let deviceId;
@@ -137,24 +144,29 @@ async function main() {
 
   await step('Dashboard metrics load from the database', async () => {
     const res = await request('GET', '/api/dashboard');
-    assert.ok(res.data.stats.totalDevices >= 1);
+    assert.equal(typeof res.data.stats.totalDevices, 'number');
     assert.ok(Array.isArray(res.data.attention));
     assert.ok(res.data.provider);
+    assert.equal(res.data.provider.activeProvider, 'ANDROID_MANAGEMENT');
+    assert.equal(res.data.provider.isDemo, false);
   });
 
   await step('Device list supports filters and includeArchived', async () => {
     const res = await request('GET', '/api/devices');
     assert.ok(Array.isArray(res.data.items));
-    const demo = await request('GET', '/api/devices?provider=DEMO&availability=AVAILABLE');
-    assert.ok(demo.data.items.every((d) => d.managementProvider === 'DEMO' && d.availability === 'AVAILABLE'));
+    const managed = await request('GET', '/api/devices?provider=ANDROID_MANAGEMENT&availability=AVAILABLE');
+    assert.ok(managed.data.items.every((d) => d.managementProvider === 'ANDROID_MANAGEMENT' && d.availability === 'AVAILABLE'));
+    // DEMO is a legacy filter value; no simulated devices exist in real mode.
+    const demoFilter = await request('GET', '/api/devices?provider=DEMO');
+    assert.equal(demoFilter.data.total, 0);
   });
 
-  await step('Register a device (auto code, DEMO provider)', async () => {
+  await step('Register a device (auto code, Android Enterprise provider)', async () => {
     const res = await request('POST', '/api/devices', {
       body: { name: `Smoke Phone ${unique}`, model: 'Pixel 7a', androidVersion: '14', serialNumber: `SMOKE-${unique}` },
       expect: 201,
     });
-    assert.equal(res.data.device.managementProvider, 'DEMO');
+    assert.equal(res.data.device.managementProvider, 'ANDROID_MANAGEMENT');
     assert.equal(res.data.device.enrollmentStatus, 'NOT_ENROLLED');
     assert.match(res.data.device.deviceCode, /^PHONE-\d{3,}$/);
     deviceId = res.data.device.id;
@@ -216,33 +228,27 @@ async function main() {
     assert.equal(res.data.device.policy.assignment.appliedVersion, null);
   });
 
-  await step('DEMO sync is reported only as DEMO_SIMULATED, never SYNCED', async () => {
+  await step('Sync without Google credentials reports NOT_CONFIGURED, never SYNCED or simulated', async () => {
     const res = await request('POST', `/api/devices/${deviceId}/sync`, { body: {} });
-    assert.equal(res.data.result.syncStatus, 'DEMO_SIMULATED');
-    assert.equal(res.data.result.simulated, true);
-    assert.equal(res.data.device.policy.assignment.syncStatus, 'DEMO_SIMULATED');
-    assert.equal(res.data.device.policy.assignment.appliedVersion, 1);
-    assert.ok(!['SYNCED', 'APPLIED'].includes(res.data.result.syncStatus));
+    assert.equal(res.data.result.syncStatus, 'NOT_CONFIGURED');
+    assert.equal(res.data.result.simulated, false);
+    assert.equal(res.data.device.policy.assignment.syncStatus, 'NOT_CONFIGURED');
+    assert.equal(res.data.device.policy.assignment.appliedVersion, null);
+    assert.match(res.data.result.message, /not configured|Settings/i);
   });
 
-  await step('Demo enrollment is explicitly simulated', async () => {
-    const res = await request('POST', `/api/devices/${deviceId}/enrollment`, { body: {} });
-    assert.equal(res.data.simulated, true);
-    assert.equal(res.data.enrolled, true);
-    assert.match(res.data.message, /DEMO ONLY/i);
+  await step('Enrollment, status and enrollment refresh require a connected Android Enterprise provider', async () => {
+    const enroll = await request('POST', `/api/devices/${deviceId}/enrollment`, { body: {}, expect: 503 });
+    assert.equal(enroll.data.error.code, 'PROVIDER_NOT_CONFIGURED');
+    const status = await request('GET', `/api/devices/${deviceId}/status`, { expect: 503 });
+    assert.equal(status.data.error.code, 'PROVIDER_NOT_CONFIGURED');
+    const refresh = await request('POST', `/api/devices/${deviceId}/enrollment/refresh`, { body: {}, expect: 503 });
+    assert.equal(refresh.data.error.code, 'PROVIDER_NOT_CONFIGURED');
     const detail = await request('GET', `/api/devices/${deviceId}`);
-    assert.equal(detail.data.device.enrollmentStatus, 'ENROLLED');
+    assert.equal(detail.data.device.enrollmentStatus, 'NOT_ENROLLED');
   });
 
-  await step('Refresh status and enrollment check work for DEMO', async () => {
-    const status = await request('GET', `/api/devices/${deviceId}/status`);
-    assert.equal(status.data.status.simulated, true);
-    const refresh = await request('POST', `/api/devices/${deviceId}/enrollment/refresh`, { body: {} });
-    assert.equal(refresh.data.simulated, true);
-    assert.equal(refresh.data.enrollmentStatus, 'ENROLLED');
-  });
-
-  await step('Updating a policy bumps version and marks assigned demo device PENDING', async () => {
+  await step('Updating a policy bumps version; a device that never reached Google stays NOT_CONFIGURED', async () => {
     const res = await request('PUT', `/api/policies/${policyId}`, {
       body: {
         name: `SMOKE POLICY ${unique}`,
@@ -257,9 +263,9 @@ async function main() {
     assert.equal(res.data.policy.version, 2);
     assert.equal(res.data.policy.strictAllowlist, false);
     const device = await request('GET', `/api/devices/${deviceId}`);
-    assert.equal(device.data.device.policy.assignment.syncStatus, 'PENDING');
+    assert.equal(device.data.device.policy.assignment.syncStatus, 'NOT_CONFIGURED');
     assert.equal(device.data.device.policy.assignment.desiredVersion, 2);
-    assert.equal(device.data.device.policy.assignment.appliedVersion, 1);
+    assert.equal(device.data.device.policy.assignment.appliedVersion, null);
   });
 
   await step('Creating a group with a policy cascades and syncs members', async () => {
@@ -277,7 +283,7 @@ async function main() {
     assert.equal(res.data.group.policyId, policyId);
     groupId = res.data.group.id;
     const device = await request('GET', `/api/devices/${deviceId}`);
-    assert.equal(device.data.device.policy.assignment.syncStatus, 'DEMO_SIMULATED');
+    assert.equal(device.data.device.policy.assignment.syncStatus, 'NOT_CONFIGURED');
     assert.equal(device.data.device.groups[0].id, groupId);
   });
 
@@ -299,7 +305,7 @@ async function main() {
     await request('DELETE', `/api/groups/${groupId}`);
     const device = await request('GET', `/api/devices/${deviceId}`);
     assert.equal(device.data.device.groups.length, 0);
-    assert.equal(device.data.device.policy.assignment.syncStatus, 'DEMO_SIMULATED');
+    assert.equal(device.data.device.policy.assignment.syncStatus, 'NOT_CONFIGURED');
   });
 
   await step('Create a rental; device becomes RENTED and cannot be rented twice', async () => {
@@ -396,8 +402,10 @@ async function main() {
     assert.equal(res.data.profile.email, EMAIL);
     assert.ok(res.data.shop.name);
     assert.ok(Array.isArray(res.data.restrictionDefaults.defaultBlockedPackages));
-    assert.equal(res.data.provider.activeProvider, 'DEMO');
+    assert.equal(res.data.provider.activeProvider, 'ANDROID_MANAGEMENT');
+    assert.equal(res.data.provider.demoEnabled, false);
     assert.equal(res.data.provider.android.configured, false);
+    assert.deepEqual(res.data.provider.providers.map((p) => p.key), ['ANDROID_MANAGEMENT']);
     assert.ok(res.data.security.cookieName);
     assert.ok(!JSON.stringify(res.data).includes('private_key'), 'service-account key leaked to browser');
   });
@@ -427,8 +435,13 @@ async function main() {
     });
     assert.ok(badCallback.data.error.details.callbackUrl);
 
-    const activate = await request('PUT', '/api/settings/provider/active', { body: { provider: 'ANDROID_MANAGEMENT' }, expect: 503 });
-    assert.equal(activate.data.error.code, 'PROVIDER_NOT_CONFIGURED');
+    // Android Enterprise is the only real provider and stays selectable before credentials exist.
+    const activate = await request('PUT', '/api/settings/provider/active', { body: { provider: 'ANDROID_MANAGEMENT' }, expect: 200 });
+    assert.equal(activate.data.activeProvider, 'ANDROID_MANAGEMENT');
+
+    // The legacy demo simulation cannot be activated unless the server was started with ENABLE_DEMO_MODE=true.
+    const demo = await request('PUT', '/api/settings/provider/active', { body: { provider: 'DEMO' }, expect: 409 });
+    assert.equal(demo.data.error.code, 'DEMO_MODE_DISABLED');
 
     const verify = await request('POST', '/api/settings/provider/android/verify', { body: {}, expect: 503 });
     assert.equal(verify.data.error.code, 'PROVIDER_NOT_CONFIGURED');

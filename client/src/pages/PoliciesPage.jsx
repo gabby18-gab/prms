@@ -102,7 +102,7 @@ function AssignModal({ open, onClose, policy, devices, groups, onAssigned }) {
       title={result ? 'Assignment result' : `Assign “${policy?.name || 'policy'}”`}
       description={
         result
-          ? 'Devices stay Pending until their provider confirms the policy. Demo devices are only simulated.'
+          ? 'Devices stay Pending until Android Enterprise confirms the phone has applied the policy.'
           : 'Pick individual devices, whole groups, or both. A group assignment also becomes the group’s default policy.'
       }
       size="lg"
@@ -280,8 +280,8 @@ function AssignModal({ open, onClose, policy, devices, groups, onAssigned }) {
             <span>
               <span className="block text-sm font-medium text-slate-800">Synchronize immediately after assigning</span>
               <span className="mt-0.5 block text-xs leading-relaxed text-slate-500">
-                Sends the policy to each device’s provider and records the real result. DEMO devices are simulated only;
-                Android Enterprise devices are marked Applied only after the phone confirms the policy version.
+                Publishes the policy to the Android Management API and records the real result. A device is marked
+                Applied only after the phone confirms it has applied that policy version.
               </span>
             </span>
           </label>
@@ -535,10 +535,11 @@ export default function PoliciesPage() {
 
       <div className="mt-6 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs leading-relaxed text-slate-500">
         <span className="font-semibold text-slate-700">How statuses work:</span> a newly assigned policy is{' '}
-        <span className="font-semibold text-amber-700">Pending sync</span>. DEMO devices become{' '}
-        <span className="font-semibold text-violet-700">Demo simulated</span> (never real). Android Enterprise devices
-        become <span className="font-semibold text-emerald-700">Applied</span> only after the phone confirms the policy
-        version through the Android Management API. See{' '}
+        <span className="font-semibold text-amber-700">Pending sync</span> after it is assigned or changed. It becomes{' '}
+        <span className="font-semibold text-emerald-700">Applied</span> only after the Android Management API reports
+        that the phone has applied the published policy version; errors show as{' '}
+        <span className="font-semibold text-red-700">Sync failed</span>, and devices that are not enrolled or not
+        configured show as <span className="font-semibold text-slate-700">Not configured</span>. See{' '}
         <Link to="/devices" className="link">
           Devices
         </Link>{' '}

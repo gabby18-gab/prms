@@ -1,4 +1,5 @@
 import { prisma } from '../lib/prisma.js';
+import { env } from '../config/env.js';
 import { writeAudit } from '../lib/audit.js';
 import { AppError, ConflictError, NotFoundError, ValidationError } from '../lib/errors.js';
 import { serializeDevice, serializePolicy } from '../lib/serializers.js';
@@ -139,7 +140,9 @@ function uniqueConflictMessage(error) {
 
 export async function createDevice(input, req) {
   const activeProvider = await getActiveProviderKey();
-  const managementProvider = activeProvider === 'ANDROID_MANAGEMENT' ? 'ANDROID_MANAGEMENT' : 'DEMO';
+  // Android Enterprise is the only real provider. DEMO is selectable only when
+  // the operator explicitly enabled the optional simulation mode.
+  const managementProvider = activeProvider === 'DEMO' && env.enableDemoMode ? 'DEMO' : 'ANDROID_MANAGEMENT';
   const requestedCode = input.deviceCode ? input.deviceCode.trim().toUpperCase() : null;
 
   if (input.serialNumber) {

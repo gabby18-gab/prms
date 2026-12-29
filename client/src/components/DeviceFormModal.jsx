@@ -86,9 +86,7 @@ export default function DeviceFormModal({ open, onClose, device = null, onSaved 
         : await api.post('/devices', payload);
       const saved = response.data.device;
       toast.success(
-        isEdit
-          ? `Device ${saved.deviceCode} updated.`
-          : `Device ${saved.deviceCode} registered${provider.isDemo ? ' as a DEMO (simulation-only) device' : ' for Android Enterprise enrollment'}.`,
+        isEdit ? `Device ${saved.deviceCode} updated.` : `Device ${saved.deviceCode} registered for Android Enterprise enrollment.`,
       );
       onSaved?.(saved);
       onClose?.();
@@ -134,16 +132,17 @@ export default function DeviceFormModal({ open, onClose, device = null, onSaved 
         {formError && <Alert tone="danger">{formError}</Alert>}
 
         {!isEdit && (
-          <Alert tone={provider.isDemo ? 'violet' : 'info'} icon={Smartphone}>
-            {provider.isDemo ? (
+          <Alert tone="info" icon={Smartphone}>
+            {provider.androidConfigured ? (
               <>
-                <span className="font-semibold">DEMO provider is active.</span> This device will be a simulation-only
-                record — no real phone is enrolled or controlled.
+                <span className="font-semibold">Android Enterprise is connected.</span> After registering, create an
+                enrollment QR and scan it on the factory-reset phone to enroll it as a fully managed device.
               </>
             ) : (
               <>
-                <span className="font-semibold">Android Enterprise is active.</span> After registering, create an
-                enrollment QR and scan it on the factory-reset phone to enroll it.
+                <span className="font-semibold">Android Enterprise is not connected yet.</span> You can register the
+                device now; it stays Not enrolled until you save your Google service-account key and bind an
+                enterprise in Settings.
               </>
             )}
           </Alert>

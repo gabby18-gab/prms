@@ -85,5 +85,7 @@ export function getProviderForDevice(device) {
 }
 
 export function listProviders() {
-  return [...providers.values()].map((provider) => provider.getPublicInfo());
+  return [...providers.values()]
+    .filter((provider) => !provider.isDemo || env.enableDemoMode)
+    .map((provider) => provider.getPublicInfo());
 }

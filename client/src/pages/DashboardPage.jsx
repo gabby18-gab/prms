@@ -26,9 +26,9 @@ import {
 } from '../components/ui.jsx';
 import {
   ConnectionBadge,
-  DemoModeNotice,
   EnrollmentBadge,
   ProviderBadge,
+  SetupPendingNotice,
   SyncStatusBadge,
 } from '../components/StatusBadges.jsx';
 
@@ -169,9 +169,8 @@ export default function DashboardPage() {
       <div className="space-y-6">
         {error && <ErrorBlock message={error} onRetry={() => load({ silent: true })} title="Refresh failed" />}
 
-        <DemoModeNotice
+        <SetupPendingNotice
           provider={{
-            isDemo: provider.isDemo,
             androidConfigured: provider.androidConfigured,
             androidLastError: provider.androidLastError,
           }}
@@ -227,17 +226,11 @@ export default function DashboardPage() {
               Manage restrictions
             </Link>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-            <MiniStat label="Applied & confirmed" value={stats.syncedPolicies} tone="bg-emerald-500" hint="Confirmed by a real provider" />
-            <MiniStat label="Pending sync" value={stats.pendingPolicyUpdates} tone="bg-amber-400" hint="Assigned, not yet synced" />
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <MiniStat label="Applied & confirmed" value={stats.syncedPolicies} tone="bg-emerald-500" hint="Confirmed by the phone via Google" />
+            <MiniStat label="Pending sync" value={stats.pendingPolicyUpdates} tone="bg-amber-400" hint="Published to Google, awaiting phone confirmation" />
             <MiniStat label="Sync failed" value={stats.failedPolicyUpdates} tone="bg-red-500" hint="Last sync attempt failed" />
-            <MiniStat label="Not configured" value={stats.notConfiguredPolicies} tone="bg-slate-400" hint="No provider or no policy" />
-            <MiniStat
-              label="Demo simulated"
-              value={stats.demoSimulatedPolicies}
-              tone="bg-violet-500"
-              hint="Simulation only — not on a real phone"
-            />
+            <MiniStat label="Not configured" value={stats.notConfiguredPolicies} tone="bg-slate-400" hint="Not enrolled, not published, or no policy" />
           </div>
         </section>
 
@@ -282,10 +275,9 @@ export default function DashboardPage() {
                       <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
                         {device.enrollmentStatus !== 'ENROLLED' && <EnrollmentBadge status={device.enrollmentStatus} />}
                         {device.connectionStatus !== 'ONLINE' && <ConnectionBadge status={device.connectionStatus} />}
-                        {device.syncStatus && device.syncStatus !== 'SYNCED' && device.syncStatus !== 'DEMO_SIMULATED' && (
+                        {device.syncStatus && device.syncStatus !== 'SYNCED' && (
                           <SyncStatusBadge status={device.syncStatus} />
                         )}
-                        {device.syncStatus === 'DEMO_SIMULATED' && <SyncStatusBadge status="DEMO_SIMULATED" />}
                       </div>
                     </Link>
                   </li>

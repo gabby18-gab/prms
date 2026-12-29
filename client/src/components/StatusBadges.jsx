@@ -123,38 +123,25 @@ export function ProviderBadge({ provider, className, long = false }) {
   );
 }
 
-/** Amber banner shown whenever DEMO provider mode is active. */
-export function DemoModeNotice({ provider, className }) {
+/**
+ * Shown on the dashboard/devices pages until the Android Enterprise provider is
+ * connected to Google. PRMS only manages real devices through Android
+ * Enterprise, so an unconfigured server cannot enroll or restrict phones yet.
+ */
+export function SetupPendingNotice({ provider, className }) {
   if (!provider) return null;
-  if (provider.isDemo) {
-    return (
-      <div
-        className={`flex items-start gap-3 rounded-xl border border-violet-200 bg-violet-50 px-4 py-3 text-sm text-violet-950 ${className || ''}`}
-      >
-        <Badge tone="violet" className="mt-0.5 shrink-0">
-          DEMO MODE
-        </Badge>
-        <p className="text-[13px] leading-relaxed">
-          <span className="font-semibold">Simulation only.</span> New devices are registered with the demo
-          provider and policy results are marked <span className="font-semibold">Demo simulated</span> — no
-          restrictions are applied to any real phone. Activate Android Enterprise in Settings to manage real
-          devices.
-        </p>
-      </div>
-    );
-  }
   if (!provider.androidConfigured) {
     return (
       <div
-        className={`flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900 ${className || ''}`}
+        className={`flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 ${className || ''}`}
       >
-        <Badge tone="red" className="mt-0.5 shrink-0">
-          NOT CONFIGURED
+        <Badge tone="amber" className="mt-0.5 shrink-0">
+          SETUP REQUIRED
         </Badge>
         <p className="text-[13px] leading-relaxed">
-          <span className="font-semibold">Android Enterprise mode is active, but the provider is not verified.</span>{' '}
-          New devices will stay unenrolled and policy syncs will report Not configured until setup is completed in
-          Settings.
+          <span className="font-semibold">Android Enterprise is not connected yet.</span> New devices stay
+          unenrolled and policy syncs report Not configured until you save your Google service-account key and bind
+          an enterprise in Settings. No simulated results are ever shown.
         </p>
       </div>
     );

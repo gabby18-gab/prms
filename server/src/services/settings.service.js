@@ -183,12 +183,12 @@ export async function revokeOtherSessions(adminId, currentSessionId, req) {
   return { revokedCount: result.count };
 }
 
-export async function getSettingsBundle(admin, sessionId) {
+export async function getSettingsBundle(admin, sessionId, req = null) {
   const [profile, shop, restrictionDefaults, provider, security] = await Promise.all([
     prisma.admin.findUnique({ where: { id: admin.id } }),
     getShopInfo(),
     getRestrictionDefaults(),
-    getProviderSummary(),
+    getProviderSummary(req),
     getSecurityInfo(admin.id),
   ]);
   return {

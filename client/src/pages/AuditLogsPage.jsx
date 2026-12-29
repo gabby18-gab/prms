@@ -20,7 +20,6 @@ const PAGE_SIZE = 25;
 function actionTone(entry) {
   const { action, metadata } = entry;
   if (action === 'POLICY_SYNC') {
-    if (metadata?.syncStatus === 'DEMO_SIMULATED') return 'violet';
     if (metadata?.syncStatus === 'SYNCED') return 'green';
     if (metadata?.syncStatus === 'FAILED') return 'red';
     if (metadata?.syncStatus === 'NOT_CONFIGURED') return 'slate';
@@ -29,7 +28,7 @@ function actionTone(entry) {
   if (action.includes('DELETED') || action.includes('RETIRED')) return 'red';
   if (action === 'AUTH_LOGIN' || action === 'AUTH_LOGOUT') return 'slate';
   if (action.startsWith('RENTAL_')) return action === 'RENTAL_RETURNED' ? 'green' : 'blue';
-  if (action.startsWith('PROVIDER_') || action === 'DEVICE_ENROLLMENT_DEMO') return 'violet';
+  if (action.startsWith('PROVIDER_')) return 'violet';
   if (action.startsWith('POLICY_') || action.startsWith('GROUP_')) return 'indigo';
   if (action.startsWith('DEVICE_ENROLLMENT')) return 'amber';
   if (action.startsWith('DEVICE_')) return 'green';
@@ -44,11 +43,9 @@ function metadataSummary(entry) {
       <div className="flex flex-wrap items-center gap-1.5">
         {meta.syncStatus && <Badge tone={actionTone(entry)}>{String(meta.syncStatus).replace(/_/g, ' ').toLowerCase()}</Badge>}
         {meta.provider && <Badge tone="slate">{String(meta.provider).replace(/_/g, ' ').toLowerCase()}</Badge>}
-        {meta.simulated && <Badge tone="violet">simulated</Badge>}
       </div>
     );
   }
-  if (meta.simulated) return <Badge tone="violet">simulated</Badge>;
   return null;
 }
 

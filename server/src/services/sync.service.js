@@ -208,6 +208,37 @@ function snapshotMessage(result) {
 }
 
 /**
+ * Marks a device policy as SYNCED when the provider reports that the phone has
+ * applied the remote policy version that was published for the current
+ * desiredVersion. A policy edit clears providerPolicyVersion, so an old remote
+ * version can never confirm a newer, unpublished policy.
+ */
+async function confirmPolicyFromSnapshot(device, snapshot) {
+  const dp = device.devicePolicy;
+  if (
+    !dp ||
+    !dp.providerPolicyVersion ||
+    !snapshot?.appliedPolicyName ||
+    snapshot.appliedPolicyName !== dp.providerPolicyName ||
+    Number(snapshot.appliedPolicyVersion || 0) < Number(dp.providerPolicyVersion)
+  ) {
+    return false;
+  }
+  if (dp.syncStatus === 'SYNCED' && dp.appliedVersion === dp.desiredVersion) return false;
+
+  await prisma.devicePolicy.update({
+    where: { id: dp.id },
+    data: {
+      syncStatus: 'SYNCED',
+      appliedVersion: dp.desiredVersion,
+      lastSyncedAt: snapshot.lastSyncAt || new Date(),
+      syncMessage: `Policy confirmed by Android Management API (device applied version ${snapshot.appliedPolicyVersion}).`,
+    },
+  });
+  return true;
+}
+
+/**
  * Refreshes enrollment/connection state. For Android Enterprise this also
  * matches a newly enrolled phone to this PRMS record using enrollment-token
  * additionalData or the stored provider device name.
@@ -247,24 +278,8 @@ export async function refreshDevice(deviceId, req, { auditAction = 'DEVICE_ENROL
       });
     }
 
-    const dp = updatedDevice.devicePolicy;
-    if (
-      !provider.isDemo &&
-      dp &&
-      snapshot.appliedPolicyName &&
-      snapshot.appliedPolicyName === dp.providerPolicyName &&
-      Number(snapshot.appliedPolicyVersion || 0) >= Number(dp.providerPolicyVersion || 0)
-    ) {
-      await prisma.devicePolicy.update({
-        where: { id: dp.id },
-        data: {
-          syncStatus: 'SYNCED',
-          appliedVersion: dp.desiredVersion,
-          lastSyncedAt: snapshot.lastSyncAt || new Date(),
-          syncMessage: `Policy confirmed by Android Management API (device applied version ${snapshot.appliedPolicyVersion}).`,
-        },
-      });
-      policyUpdated = true;
+    if (!provider.isDemo) {
+      policyUpdated = await confirmPolicyFromSnapshot(device, snapshot);
     }
   } else if (provider.key === 'ANDROID_MANAGEMENT' && device.enrollmentStatus === 'NOT_ENROLLED' && device.enrollmentTokenName) {
     await prisma.device.update({ where: { id: device.id }, data: { enrollmentStatus: 'PENDING' } });
@@ -359,7 +374,11 @@ export async function generateEnrollment(deviceId, req) {
     throw new AppError(409, 'ALREADY_ENROLLED', 'This device is already enrolled with Android Enterprise.');
   }
 
-  const token = await provider.createEnrollmentToken(device, config);
+  // If the device already has a policy published to Google, attach it to the
+  // enrollment token so a freshly provisioned phone picks it up immediately.
+  const token = await provider.createEnrollmentToken(device, config, {
+    policyName: device.devicePolicy?.providerPolicyName || null,
+  });
   const updated = await prisma.device.update({
     where: { id: device.id },
     data: {
@@ -438,6 +457,24 @@ export async function fetchLiveDeviceStatus(deviceId, req) {
   if (Object.keys(data).length > 0) {
     await prisma.device.update({ where: { id: device.id }, data });
   }
+  const policyUpdated = provider.isDemo ? false : await confirmPolicyFromSnapshot(device, snapshot);
+
+  await writeAudit({
+    adminId: req?.admin?.id,
+    action: 'DEVICE_STATUS_REFRESH',
+    entityType: 'device',
+    entityId: device.id,
+    description: `Live status checked for ${device.deviceCode}: ${data.connectionStatus || device.connectionStatus}.`,
+    metadata: {
+      deviceCode: device.deviceCode,
+      provider: device.managementProvider,
+      connectionStatus: data.connectionStatus || device.connectionStatus,
+      enrollmentStatus: data.enrollmentStatus || device.enrollmentStatus,
+      appliedPolicyVersion: snapshot.appliedPolicyVersion ?? null,
+      policyUpdated,
+    },
+    req,
+  });
 
   return {
     providerConfigured: true,
@@ -446,6 +483,12 @@ export async function fetchLiveDeviceStatus(deviceId, req) {
     enrollmentStatus: data.enrollmentStatus || device.enrollmentStatus,
     lastSyncAt: data.lastSyncAt ?? device.lastSyncAt,
     lastStatusReportAt: data.lastStatusReportAt ?? device.lastStatusReportAt,
-    message: snapshotMessage(snapshot),
+    appliedPolicyName: snapshot.appliedPolicyName ?? null,
+    appliedPolicyVersion: snapshot.appliedPolicyVersion ?? null,
+    policyCompliant: snapshot.policyCompliant ?? null,
+    policyUpdated,
+    message: policyUpdated
+      ? 'Device status refreshed. The phone has applied the latest published policy, so the policy is now marked Applied.'
+      : snapshotMessage(snapshot),
   };
 }

@@ -40,41 +40,56 @@ used on a rental phone", nothing more.
 
 ## 2. Eligibility, approval and quotas (do not assume automatic access)
 
-Google, not PRMS, controls who can create an enterprise and how much they can use the API.
-Before promising real-device control to a shop, check all of the following with Google:
+PRMS has **no demo mode by default**. It registers every new device with Android Enterprise
+and shows honest `NOT_CONFIGURED` / `PENDING` / `FAILED` states until Google is connected.
+Google, not PRMS, controls who may use the Android Management API and how much. Before
+promising real-device control to a shop, check all of the following with Google:
 
 1. **Google Cloud project** — you need your own Google Cloud project with the **Android
    Management API enabled**. The API itself has no per-device licence fee, but the project
    is subject to Google Cloud terms and quotas.
-2. **Sign-up account eligibility** — creating an enterprise uses Google's sign-up flow and
+2. **Google's Permissible Usage policy** — the Android Management API is intended for
+   commercial EMM developers, Device Trust providers, OEMs, and organisations managing
+   their own fleets. Google explicitly disallows some uses, including device
+   financing/leasing controlled by payment status, monitoring or eavesdropping-only
+   solutions, and solutions built and used **exclusively for first-party in-house
+   applications**. A single phone-rental shop using PRMS only for its own rental phones
+   may fall into grey areas of that policy. Read Google's current Permissible Usage terms
+   and confirm eligibility with Google (or through the Android Enterprise response form
+   referenced in Google's developer documentation) before relying on production access.
+   Do not use PRMS to enforce payment status, spy on renters, or for any monitoring-only
+   purpose.
+3. **Sign-up account eligibility** — creating an enterprise uses Google's sign-up flow and
    a Google account that is not already tied to an Android Enterprise. A Google Workspace
-   account is typical for a business; whether a personal Google account is accepted depends
-   on Google's current rules. A single Google account can normally only manage a limited
-   number of enterprises, and Google limits how many enterprise sign-ups an account or
-   project can create. Treat sign-up access as something to verify, not a given.
-3. **Production use / scale** — the Android Management API is usable by developers and
-   organisations for their own fleets, but Google can apply review, quota and acceptable-use
-   restrictions, and can require a quota increase for larger device counts or request
-   volumes. Request quotas in the Google Cloud console and wait for approval before a large
-   rollout.
-4. **EMM-specific features are a separate approval** — if you later want features that
-   belong to the **Android Enterprise EMM program** (for example Google Play EMM APIs such
-   as private app publishing, managed Play iframe integration, zero-touch reseller
+   account is typical for a business; whether a personal Google account is accepted
+   depends on Google's current rules. A single Google account can normally only manage a
+   limited number of enterprises, and Google limits how many enterprise sign-ups an account
+   or project can create. Treat sign-up access as something to verify, not a given.
+4. **Production use / scale and quotas** — Google can apply review, quota, suspension and
+   revocation rules at any time. The default quotas are on the order of **500 devices**
+   for an approved project (higher limits require a business justification to Google) and
+   roughly **1,000 queries per 100 seconds per project** plus per-resource limits (about
+   **60 queries per minute**). Request an increase through Google before a large rollout.
+   See Google's "Quotas" page for the current numbers.
+5. **EMM-specific features are a separate approval** — if you later want features that
+   belong to the **Android Enterprise EMM program** (for example Google Play EMM APIs
+   such as private app publishing, managed Play iframe integration, zero-touch reseller
    integration or advanced OEM config), Google requires an EMM partnership/approval. PRMS
    does not use any of those APIs, and being able to call the Android Management API does
    **not** imply EMM approval.
-5. **Device availability and OEM rules** — use Google-certified Android devices. Many
+6. **Device availability and OEM rules** — use Google-certified Android devices. Many
    manufacturers and carriers impose their own restrictions on device-owner provisioning;
    some low-cost or grey-market devices cannot be enrolled. Verify with your supplier before
    buying a rental fleet.
-6. **Organisation policies / consent** — fully managed enrollment makes the device
+7. **Organisation policies / consent** — fully managed enrollment makes the device
    organisation-owned. Inform renters and staff clearly; in some jurisdictions employment
    or privacy law requires a written policy. PRMS is a policy-enforcement tool for rental
    phones, not an employee-monitoring tool.
 
-If any of these are not satisfied, stay in DEMO mode. PRMS will not bypass them, and the
-real provider will show honest `NOT_CONFIGURED` / `FAILED` / `PENDING` states rather than
-claiming success.
+If Google does not approve the use case, PRMS will not bypass that. The provider shows
+`NOT_CONFIGURED` / `FAILED` / `PENDING` rather than claiming success. (An optional legacy
+simulation mode exists only when the server operator explicitly sets `ENABLE_DEMO_MODE=true`;
+it never contacts a phone and is not part of normal operation.)
 
 ## 3. Credentials and setup checklist
 
@@ -115,8 +130,9 @@ claiming success.
    - Paste the token and click **Complete sign-up**. PRMS calls `enterprises.create` and
      stores the resulting `enterprises/LC…` name.
    - Click **Verify connection**.
-5. Once verified you can switch **Active provider** to **Android Enterprise**. Switching
-   only affects *newly registered* devices; existing DEMO devices stay simulated.
+5. Android Enterprise is already the only real provider and the default for new devices, so
+   there is nothing else to switch. The **Verify connection** badge turns green once the
+   service-account key and enterprise are both valid.
 6. Register each real phone while Android Enterprise is the active provider (Devices →
    Register device), open its detail page, and click **Generate enrollment QR**. The QR is
    valid for **1 hour** and is one-time use. The page also shows the token expiry.
@@ -140,7 +156,7 @@ claiming success.
 | Device policy `appliedVersion` | Remote device `appliedPolicyVersion` when `appliedPolicyName` matches |
 | Enrollment / online status | Remote device `state`, `lastStatusReportTime`, `lastPolicySyncTime` |
 | `ONLINE` | Enrolled, in an active state, and seen within `ONLINE_THRESHOLD_MINUTES` (default 15) |
-| Enrollment token | `enterprise/enrollmentTokens` (`duration: 3600s`, `oneTimeOnly: true`, `additionalData: device.id`, personal usage disallowed) |
+| Enrollment token | `enterprise/enrollmentTokens` (`duration: 3600s`, `oneTimeOnly: true`, `additionalData: device.id`, `allowPersonalUsage: PERSONAL_USAGE_DISALLOWED` so it is a fully managed company-owned device) |
 | ALLOWED app | `applications[].installType = AVAILABLE` |
 | BLOCKED app | `applications[].installType = BLOCKED` |
 | Strict allowlist on | `playStoreMode = WHITELIST`, `advancedSecurityOverrides.untrustedAppsPolicy = DISALLOW_INSTALL` |
@@ -167,11 +183,11 @@ phone while configuring the rental, or extend the provider to use `FORCE_INSTALL
 
 | Status | Meaning |
 | --- | --- |
-| `NOT_CONFIGURED` | Android provider has no usable credentials/enterprise, or the device belongs to DEMO/unmanaged. Nothing was sent to Google. |
-| `PENDING` | The policy was saved/published but the device has not confirmed it yet (or was never synced). |
-| `SYNCED` | The Android Management API reports the device applied this policy at the published version. Real devices only. |
-| `FAILED` | The provider returned an error (permissions, quota, invalid policy, device not enrolled, network…). The message is stored and shown. |
-| `DEMO_SIMULATED` | DEMO provider only. Never displayed as "synced"; always marked as a simulation. |
+| `NOT_CONFIGURED` | Android provider has no usable credentials/enterprise, the device is not enrolled or has no policy yet, or (legacy) the device is unmanaged. Nothing was sent to Google. |
+| `PENDING` | The policy was published to Google and assigned to the device, and the API has not yet reported that the phone applied the published version. A device that has never reached Google stays `NOT_CONFIGURED` after a policy edit rather than pretending to be pending. |
+| `SYNCED` | The Android Management API reports `appliedPolicyName` = the published policy and `appliedPolicyVersion` ≥ the version published for the current desired version, with the device in `ACTIVE` / `PROVISIONING`. A later "check status" refresh also promotes `PENDING` to `SYNCED` once the phone has applied it. |
+| `FAILED` | The provider returned an error (permissions, quota, invalid policy, device not enrolled, network…). The message is stored and shown; the last confirmed `appliedVersion` is kept. |
+| `DEMO_SIMULATED` | Legacy optional simulation mode only (requires `ENABLE_DEMO_MODE=true`). Never displayed as "synced"; not produced in normal operation. |
 
 ## 5. Troubleshooting
 

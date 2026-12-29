@@ -49,7 +49,7 @@ Rate limits: 300 requests / 15 min per IP under `/api`; `POST /api/auth/login` a
 
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
-| POST | `/api/auth/login` | `{ email, password }` | `200 { admin, expiresAt, provider }` + `Set-Cookie`. `401 INVALID_CREDENTIALS`. `provider` = `{ activeProvider, isDemo, androidConfigured, androidEnterpriseName, androidLastError }`. |
+| POST | `/api/auth/login` | `{ email, password }` | `200 { admin, expiresAt, provider }` + `Set-Cookie`. `401 INVALID_CREDENTIALS`. `provider` = `{ activeProvider, isDemo, demoEnabled, androidConfigured, androidEnterpriseName, androidLastError }` (lightweight summary; `activeProvider` defaults to `ANDROID_MANAGEMENT`, `isDemo`/`demoEnabled` are `false` unless the legacy simulation was explicitly enabled). |
 | POST | `/api/auth/logout` | — | `200 { message }`, clears cookie, revokes session. Requires auth. |
 | GET | `/api/auth/me` | — | `200 { admin, expiresAt, provider }`. `401` when signed out. |
 
@@ -60,29 +60,31 @@ password hash.
 
 | Method | Path | Response |
 | --- | --- | --- |
-| GET | `/api/dashboard` | `{ stats, attention, recentActivity, provider, ... }` — all computed live from the database: device counts, availability, enrollment, connection, sync status counts (including `demoSimulated`), rentals/overdue, needs-attention devices and recent audit entries. |
+| GET | `/api/dashboard` | `{ stats, attention, recentActivity, provider, ... }` — all computed live from the database: device counts, availability, enrollment, connection, sync status counts (`synced`, `pending`, `failed`, `notConfigured`, plus legacy `demoSimulated` which is `0` in normal operation), rentals/overdue, needs-attention devices and recent audit entries. |
 
 ## Devices
 
-Device `managementProvider`: `DEMO` (simulation), `ANDROID_MANAGEMENT` (real), `UNMANAGED`
-(no provider — never controllable). `enrollmentStatus`: `NOT_ENROLLED`, `PENDING`,
-`ENROLLED`, `FAILED`. `connectionStatus`: `ONLINE`, `OFFLINE`, `UNKNOWN`. `availability`:
-`AVAILABLE`, `RENTED`, `MAINTENANCE`. Device policy `syncStatus`: `NOT_CONFIGURED`,
-`PENDING`, `SYNCED`, `FAILED`, `DEMO_SIMULATED`.
+Device `managementProvider`: `ANDROID_MANAGEMENT` (real; the default and only mode for new
+devices), `UNMANAGED` (legacy record with no provider — never controllable) or legacy `DEMO`
+(only if the server operator explicitly set `ENABLE_DEMO_MODE=true`). `enrollmentStatus`:
+`NOT_ENROLLED`, `PENDING`, `ENROLLED`, `FAILED`. `connectionStatus`: `ONLINE`, `OFFLINE`,
+`UNKNOWN`. `availability`: `AVAILABLE`, `RENTED`, `MAINTENANCE`. Device policy `syncStatus`:
+`NOT_CONFIGURED`, `PENDING`, `SYNCED`, `FAILED` (plus legacy `DEMO_SIMULATED`, which only
+the opt-in simulation can produce).
 
 | Method | Path | Body / query | Response |
 | --- | --- | --- | --- |
 | GET | `/api/devices` | `?includeArchived=true&provider=&enrollmentStatus=&connectionStatus=&availability=&search=` | `{ items, total }`. Each item includes `devicePolicy.policy` (current policy summary) and `rentals` (latest first). Archived devices are hidden unless `includeArchived=true`. |
-| POST | `/api/devices` | `{ name, model, androidVersion, serialNumber?, deviceCode?, notes? }` | `201 { device }`. `deviceCode` auto-generates as `PHONE-001`-style when omitted and is never reused; `managementProvider` = active provider. |
+| POST | `/api/devices` | `{ name, model, androidVersion, serialNumber?, deviceCode?, notes? }` | `201 { device }`. `deviceCode` auto-generates as `PHONE-001`-style when omitted and is never reused; `managementProvider` = `ANDROID_MANAGEMENT`. |
 | GET | `/api/devices/:id` | — | `{ device }` with `policy` (assigned policy + `assignment`), `groups`, `rentals` (newest first), `enrollmentQrData` only while `PENDING` with an unexpired token. |
 | PUT | `/api/devices/:id` | any of `{ name, model, androidVersion, serialNumber, notes }` | `{ device }`. Archived → `409 DEVICE_ARCHIVED`. |
 | DELETE | `/api/devices/:id` | — | Soft-retires the device (`archivedAt` set), keeps history: `{ message, device }`. Active rental → `409 CONFLICT`. Already archived → `409 CONFLICT`. |
-| GET | `/api/devices/:id/status` | — | `{ status }` — refreshes connection/enrollment state from the device's provider. DEMO returns `{ simulated: true, ... }`; archived → `409 DEVICE_ARCHIVED`; unconfigured Android → `503 PROVIDER_NOT_CONFIGURED`. |
+| GET | `/api/devices/:id/status` | — | `{ status }` — reads live state from Google for the enrolled device and, if the phone has applied the latest published policy, promotes that policy from `PENDING` to `SYNCED` (`status.policyUpdated`). Not enrolled → `409 NOT_ENROLLED`; archived → `409 DEVICE_ARCHIVED`; unconfigured → `503 PROVIDER_NOT_CONFIGURED`. (Legacy opt-in DEMO returns `{ simulated: true, ... }`.) |
 | GET | `/api/devices/:id/policies` | — | `{ deviceId, deviceCode, syncStatus, policyAssigned, policy }`. |
 | PUT | `/api/devices/:id/policy` | `{ policyId: uuid \| null, syncNow?: boolean (default true) }` | Assign (or with `null` unassign). Assign → `{ assignment, device, message }`; unassign → `{ removed: true, device, message }`. |
-| POST | `/api/devices/:id/sync` | `{}` | `{ result, device }`. `result` includes `syncStatus`, `appliedVersion`, `simulated`, `message` and provider details. DEMO → `DEMO_SIMULATED`; unconfigured Android → `NOT_CONFIGURED`; Google errors → `FAILED`. |
-| POST | `/api/devices/:id/enrollment` | `{}` | DEMO: `200 { simulated: true, enrolled: true, message }` (simulation only). Android: `201 { simulated: false, tokenName, qrCode, expiresAt, device }` — `qrCode` is payload data for a QR image that the phone scans in the setup wizard. |
-| POST | `/api/devices/:id/enrollment/refresh` | `{}` | `{ simulated, enrollmentStatus, message, device }` — DEMO simulates, Android polls the provider for a matching device. |
+| POST | `/api/devices/:id/sync` | `{}` | `{ result, device }`. `result` includes `syncStatus`, `appliedVersion`, `desiredVersion`, `providerPolicyName`, `providerPolicyVersion`, `simulated: false`, `message`. Publishes the policy to Google (`PATCH` policy + `PATCH` device `policyName`) and reads the device back: `SYNCED` only when `appliedPolicyName` matches and `appliedPolicyVersion` ≥ the published version in `ACTIVE`/`PROVISIONING`; otherwise `PENDING`. Unconfigured/not enrolled → `NOT_CONFIGURED`; Google errors → `FAILED` (keeping the last confirmed `appliedVersion`). |
+| POST | `/api/devices/:id/enrollment` | `{}` | `201 { simulated: false, enrolled: false, tokenName, qrCode, expiresAt, message, device }` — one-time Android Management API enrollment token (`allowPersonalUsage: PERSONAL_USAGE_DISALLOWED`, `additionalData: device.id`); `qrCode` is the JSON payload for the QR image the factory-reset phone scans in the setup wizard. Device becomes `enrollmentStatus: PENDING` and the QR is stored until used or expired. Unconfigured → `503`, already enrolled → `409 ALREADY_ENROLLED`. |
+| POST | `/api/devices/:id/enrollment/refresh` | `{}` | `{ found, simulated: false, enrollmentStatus, connectionStatus, message, policyUpdated, device }` — polls Google for the enrolled device and matches it by stored provider device name, token `additionalData`, enrollment token name or serial number. `found: false` keeps `PENDING` with an explanatory message until the phone checks in. |
 
 Archived devices reject `PUT`, `POST .../sync`, `POST .../enrollment`,
 `POST .../enrollment/refresh` and `GET .../status` with `409 DEVICE_ARCHIVED`.
@@ -107,7 +109,7 @@ apps and is ignored for blocked apps. `version` starts at 1 and increments on ea
 | GET | `/api/policies` | — | `{ items, total }`. Each item adds `stats { allowedCount, blockedCount, assignedDeviceCount, assignedGroupCount }`, `groups`, `assignedDevices`. |
 | POST | `/api/policies` | `{ name, description?, strictAllowlist?: true, applications?: [...] }` | `201 { policy }`. |
 | GET | `/api/policies/:id` | — | `{ policy }` (decorated as above). |
-| PUT | `/api/policies/:id` | `{ name, description?, strictAllowlist, applications }` (full replace) | `{ policy }` with version bumped. Assigned managed devices become `PENDING` with the new `desiredVersion` and keep `appliedVersion`; unmanaged/`NOT_CONFIGURED` devices stay `NOT_CONFIGURED`; demo devices become `PENDING` until re-synced. |
+| PUT | `/api/policies/:id` | `{ name, description?, strictAllowlist, applications }` (full replace) | `{ policy }` with version bumped. Assigned devices that have already been published to Google become `PENDING` with the new `desiredVersion`, keep the last confirmed `appliedVersion`, and clear the published provider version so an old remote version cannot confirm the new edit. Devices that never reached Google (not enrolled/unconfigured/`NOT_CONFIGURED`) stay `NOT_CONFIGURED`. |
 | DELETE | `/api/policies/:id` | — | `{ message, ... }`. Assigned to an active device or group → `409 CONFLICT`. |
 | POST | `/api/policies/:id/assign` | `{ deviceIds?: uuid[], groupIds?: uuid[], syncNow?: false }` | `{ message, assignment }`; `assignment` lists assigned devices and per-device `syncResults` when `syncNow` is true. |
 
@@ -144,7 +146,7 @@ A rental includes `referenceNumber` (`RNT-YYYYMMDD-NNNN`), `customerName`,
 
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
-| GET | `/api/settings` | — | `{ profile, shop, restrictionDefaults, provider, security }`. `provider` is the non-secret provider summary: `{ activeProvider, providers[], demo, android: { configured, configError, hasCredentials, credentialEmail, projectId, enterpriseName, callbackUrl, lastVerifiedAt, lastError, pendingSignup, callbackUrlSuggestion }, securityNotice }`. |
+| GET | `/api/settings` | — | `{ profile, shop, restrictionDefaults, provider, security }`. `provider` is the non-secret provider summary: `{ activeProvider, demoEnabled, providers[], demo: { available, label }, android: { configured, configError, hasCredentials, credentialEmail, projectId, enterpriseName, callbackUrl, lastVerifiedAt, lastError, pendingSignup, callbackUrlSuggestion }, securityNotice }`. With the default `ENABLE_DEMO_MODE=false`, `providers[]` contains only `ANDROID_MANAGEMENT` and `demo.available` is `false`. `callbackUrlSuggestion` is `<request-origin>/settings`, derived from the `Host` the admin is using. |
 | PUT | `/api/settings/profile` | `{ name, email }` | `{ admin, message }`. |
 | PUT | `/api/settings/password` | `{ currentPassword, newPassword, confirmPassword }` | Changes password (min 10 chars, upper + lower + digit, must differ from current), revokes other sessions. Wrong current/weak/new-same password → `422 VALIDATION_ERROR` with field details. |
 | PUT | `/api/settings/shop` | `{ name, address?, phone?, email? }` | `{ shop, message }`. Empty email clears it. |
@@ -152,7 +154,7 @@ A rental includes `referenceNumber` (`RNT-YYYYMMDD-NNNN`), `customerName`,
 | PUT | `/api/settings/restrictions` | `{ defaultStrictAllowlist, defaultBlockedPackages: packageName[] }` | `{ restrictionDefaults, message }`. |
 | GET | `/api/settings/security` | — | `{ security }` — session/cookie policy, current session info, active session count, cookie name, transport note. |
 | POST | `/api/settings/sessions/revoke-others` | `{}` | `{ revokedCount, message }` — signs out all other sessions of the admin. |
-| PUT | `/api/settings/provider/active` | `{ provider: "DEMO" \| "ANDROID_MANAGEMENT" }` | `{ activeProvider, message, provider }`. Activating `ANDROID_MANAGEMENT` requires a stored service-account key and a valid enterprise name, else `503 PROVIDER_NOT_CONFIGURED` (use "Verify connection" first to confirm they work). Affects only new device registrations. |
+| PUT | `/api/settings/provider/active` | `{ provider: "ANDROID_MANAGEMENT" }` | `{ activeProvider, message, provider }`. `ANDROID_MANAGEMENT` may be selected even before credentials exist (devices stay `NOT_CONFIGURED` until Google is connected). `{ provider: "DEMO" }` → `409 DEMO_MODE_DISABLED` unless the server was started with `ENABLE_DEMO_MODE=true`. Affects only new device registrations. |
 | PUT | `/api/settings/provider/android` | `{ serviceAccountJson?, projectId?, enterpriseName?, callbackUrl? }` | Saves config (credentials encrypted), then verifies against Google when credentials + enterprise name exist. `{ saved: true, verified, verificationError, message, provider }`. `callbackUrl` must be HTTPS, or HTTP on localhost. `422` with `details.serviceAccountJson` for invalid JSON. |
 | POST | `/api/settings/provider/android/verify` | `{}` | `{ message, verification, provider }` or `503 PROVIDER_NOT_CONFIGURED` / `503 PROVIDER_API_ERROR`. |
 | POST | `/api/settings/provider/android/signup` | `{ callbackUrl? }` | `{ url, callbackUrl, signupUrlName, message, provider }` — starts Google's enterprise sign-up. Requires a saved service account. |
@@ -162,6 +164,9 @@ A rental includes `referenceNumber` (`RNT-YYYYMMDD-NNNN`), `customerName`,
 
 | Code | HTTP | Meaning |
 | --- | --- | --- |
+| `DEMO_MODE_DISABLED` | 409 | Legacy DEMO provider requested while `ENABLE_DEMO_MODE` is not `true` (the default). |
+| `NOT_ENROLLED` | 409 | Live status requested for a device that has not completed Android Enterprise enrollment yet. |
+| `ALREADY_ENROLLED` | 409 | A new enrollment QR/token was requested for a device that is already enrolled. |
 | `DEVICE_ARCHIVED` | 409 | Device is retired; edits, sync, enrollment and status refresh are refused. |
 | `PROVIDER_NOT_CONFIGURED` | 503 | The device's provider lacks credentials/enterprise or a remote device binding. Sync stores `NOT_CONFIGURED` instead of throwing; enrollment/status/verify/signup/activate throw. |
 | `PROVIDER_API_ERROR` | 502 | Google rejected a call or could not be reached. The message includes Google's error text; sync records `FAILED` instead of throwing. |

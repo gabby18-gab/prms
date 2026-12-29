@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   Cloud,
   ExternalLink,
-  FlaskConical,
   KeyRound,
   Link2,
   Lock,
@@ -570,7 +569,6 @@ function ProviderTab({ bundle, reload, initialToken }) {
   const [verifying, setVerifying] = useState(false);
 
   const [activating, setActivating] = useState(null);
-  const [confirmDemoOpen, setConfirmDemoOpen] = useState(false);
 
   const [signupStarting, setSignupStarting] = useState(false);
   const [signup, setSignup] = useState(android.pendingSignup || null);
@@ -650,7 +648,6 @@ function ProviderTab({ bundle, reload, initialToken }) {
     try {
       const response = await api.put('/settings/provider/active', { provider: providerKey });
       toast.success(response.data.message || 'Provider mode updated.');
-      setConfirmDemoOpen(false);
       await syncSession();
     } catch (err) {
       toast.error(errorMessage(err, 'Could not change the provider mode.'));
@@ -736,51 +733,32 @@ function ProviderTab({ bundle, reload, initialToken }) {
             Provider mode for new devices
           </h2>
           <p className="mt-0.5 text-sm text-slate-500">
-            Every device keeps the provider it was registered with. Switching mode only affects devices registered from
-            now on.
+            PRMS manages real, shop-owned Android phones through Android Enterprise (Google&apos;s Android Management
+            API). No simulated or demo provider is available in this installation.
           </p>
         </div>
-        <div className="grid items-stretch gap-4 lg:grid-cols-2">
-          <ProviderOption
-            active={activeProvider === 'DEMO'}
-            icon={FlaskConical}
-            iconClass="bg-violet-50 text-violet-600"
-            name="Demo provider"
-            badge={<Badge tone="violet">SIMULATION ONLY</Badge>}
-            description="Demonstrates the full workflow without Google approval or real phones. Enrollment and policy syncs are simulated locally and clearly labelled Demo simulated."
-            bullets={[
-              'New devices are marked DEMO and never contact a real phone.',
-              'Sync results show “Demo simulated”, never “Applied”.',
-              'Useful for staff training, testing, and demos.',
-            ]}
+        <ProviderOption
+          active={activeProvider === 'ANDROID_MANAGEMENT'}
+          icon={Smartphone}
+          iconClass="bg-indigo-50 text-indigo-600"
+          name="Android Enterprise"
+          badge={<Badge tone="indigo">Android Management API</Badge>}
+          description="Manages real, shop-owned Android phones through Google's Android Management API. Enrollment tokens, policies, and device status are exchanged directly with Google; a policy is marked Applied only after the phone confirms the policy version."
+          bullets={[
+            'Requires a Google Cloud project with the Android Management API enabled, a service-account key, and a bound enterprise.',
+            'Phones must be factory-reset, Google-certified, and enrolled as fully managed devices by scanning the QR code from PRMS.',
+            'Google controls eligibility, production access, and quotas under its Permissible Usage policy.',
+          ]}
+          configured={configured}
+          activating={activating === 'ANDROID_MANAGEMENT'}
+          disabled={activeProvider === 'ANDROID_MANAGEMENT' || !configured}
+          disabledReason={
             configured
-            activating={activating === 'DEMO'}
-            disabled={activeProvider === 'DEMO'}
-            onActivate={() => setConfirmDemoOpen(true)}
-          />
-          <ProviderOption
-            active={activeProvider === 'ANDROID_MANAGEMENT'}
-            icon={Smartphone}
-            iconClass="bg-indigo-50 text-indigo-600"
-            name="Android Enterprise"
-            badge={<Badge tone="indigo">Android Management API</Badge>}
-            description="Manages real, shop-owned Android phones through Google's Android Management API. Policy results are marked Applied only after the phone confirms the policy version."
-            bullets={[
-              'Requires a Google Cloud project, service account, and bound enterprise.',
-              'Phones must be factory-reset, Google-certified, and enrolled as fully managed.',
-              'Google controls eligibility, production access, and quotas.',
-            ]}
-            configured={configured}
-            activating={activating === 'ANDROID_MANAGEMENT'}
-            disabled={activeProvider === 'ANDROID_MANAGEMENT' || !configured}
-            disabledReason={
-              configured
-                ? undefined
-                : 'Finish and verify the Android Enterprise setup below before activating.'
-            }
-            onActivate={() => activateProvider('ANDROID_MANAGEMENT')}
-          />
-        </div>
+              ? undefined
+              : 'Save your service-account key and bind an enterprise below to finish setup.'
+          }
+          onActivate={() => activateProvider('ANDROID_MANAGEMENT')}
+        />
       </section>
 
       <SectionCard
@@ -1057,21 +1035,6 @@ function ProviderTab({ bundle, reload, initialToken }) {
         </div>
       </SectionCard>
 
-      <ConfirmDialog
-        open={confirmDemoOpen}
-        onClose={() => setConfirmDemoOpen(false)}
-        onConfirm={() => activateProvider('DEMO')}
-        title="Switch new devices to DEMO mode?"
-        confirmLabel="Activate DEMO mode"
-        variant="primary"
-        loading={activating === 'DEMO'}
-      >
-        <p className="text-sm leading-relaxed text-slate-600">
-          Devices registered from now on will be simulation-only DEMO devices — no real phone will be enrolled or
-          controlled. Existing devices keep their own provider, so real Android Enterprise devices continue to be
-          managed as before.
-        </p>
-      </ConfirmDialog>
     </div>
   );
 }
@@ -1239,7 +1202,7 @@ export default function SettingsPage() {
                   <span
                     className={cx(
                       'ml-0.5 h-1.5 w-1.5 rounded-full',
-                      bundle.provider.activeProvider === 'DEMO' ? 'bg-violet-500' : bundle.provider.android.configured ? 'bg-emerald-500' : 'bg-red-500',
+                      bundle.provider.android.configured ? 'bg-emerald-500' : 'bg-red-500',
                     )}
                     aria-hidden="true"
                   />

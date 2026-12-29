@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { env } from '../config/env.js';
 import { requireAuth } from '../middleware/auth.js';
 import { parse } from '../lib/validation.js';
 import {
@@ -36,7 +37,7 @@ const router = Router();
 router.use(requireAuth);
 
 router.get('/', async (req, res) => {
-  res.json(await getSettingsBundle(req.admin, req.session.id));
+  res.json(await getSettingsBundle(req.admin, req.session.id, req));
 });
 
 router.put('/profile', async (req, res) => {
@@ -77,6 +78,12 @@ router.post('/sessions/revoke-others', async (req, res) => {
 });
 
 // ── Device management provider configuration ─────────────────
+function requestOrigin(req) {
+  const forwarded = String(req.get('x-forwarded-proto') || '').split(',')[0].trim();
+  const protocol = env.trustProxy > 0 && forwarded ? forwarded : req.protocol;
+  return `://`;
+}
+
 router.put('/provider/active', async (req, res) => {
   const { provider } = parse(activateProviderSchema, req.body);
   const activeProvider = await setActiveProvider(provider);
@@ -92,13 +99,16 @@ router.put('/provider/active', async (req, res) => {
     metadata: { provider: activeProvider },
     req,
   });
+  const summary = await getProviderSummary(req);
   res.json({
     activeProvider,
     message:
       activeProvider === 'DEMO'
         ? 'DEMO mode is active. New devices are simulation-only. Existing devices keep their original provider.'
-        : 'Android Enterprise is active for new device registrations. Existing devices keep their original provider.',
-    provider: await getProviderSummary(),
+        : summary.android.configured
+          ? 'Android Enterprise is active for new device registrations. Existing devices keep their original provider.'
+          : 'Android Enterprise is selected for new devices. Save your Google service-account key and bind an enterprise to start enrolling phones.',
+    provider: summary,
   });
 });
 
@@ -126,7 +136,7 @@ router.put('/provider/android', async (req, res) => {
     message: outcome.verified
       ? outcome.verified.message
       : outcome.verificationError || 'Configuration saved. Add an enterprise name to verify the connection.',
-    provider: await getProviderSummary(),
+    provider: await getProviderSummary(req),
   });
 });
 
@@ -141,12 +151,12 @@ router.post('/provider/android/verify', async (req, res) => {
     metadata: { enterpriseName: result.enterpriseName },
     req,
   });
-  res.json({ message: result.message, verification: result, provider: await getProviderSummary() });
+  res.json({ message: result.message, verification: result, provider: await getProviderSummary(req) });
 });
 
 router.post('/provider/android/signup', async (req, res) => {
   const data = parse(androidSignupSchema, req.body);
-  const result = await startAndroidSignup(data.callbackUrl);
+  const result = await startAndroidSignup(data.callbackUrl, { origin: requestOrigin(req) });
   await writeAudit({
     adminId: req.admin.id,
     action: 'PROVIDER_SIGNUP_STARTED',
@@ -159,7 +169,7 @@ router.post('/provider/android/signup', async (req, res) => {
   res.json({
     ...result,
     message: 'Open the Google sign-up URL, complete the wizard, then return here to finish binding the enterprise.',
-    provider: await getProviderSummary(),
+    provider: await getProviderSummary(req),
   });
 });
 
@@ -178,7 +188,7 @@ router.post('/provider/android/complete-signup', async (req, res) => {
   res.json({
     ...result,
     message: `Enterprise ${result.enterpriseName} is bound. You can now activate Android Enterprise mode.`,
-    provider: await getProviderSummary(),
+    provider: await getProviderSummary(req),
   });
 });
 

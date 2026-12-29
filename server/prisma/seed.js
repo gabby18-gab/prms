@@ -10,6 +10,20 @@ const daysFromNow = (days) => new Date(Date.now() + days * 24 * 60 * 60 * 1000);
 const DEMO_SYNC_MESSAGE =
   'DEMO ONLY: simulated locally in PRMS. No command was sent to a real phone, so this does not mean the restrictions are active on a device.';
 
+const APP_SEED = [
+  ['com.roblox.client', 'Roblox', 'Games', 'User-generated games platform. Prohibited on rental phones.'],
+  ['com.mojang.minecraftpe', 'Minecraft', 'Games', 'Sandbox game. Prohibited on rental phones.'],
+  ['com.google.android.youtube', 'YouTube', 'Entertainment', 'Video streaming.'],
+  ['com.spotify.music', 'Spotify', 'Entertainment', 'Music streaming.'],
+  ['com.android.chrome', 'Chrome', 'Browser', 'Shop-approved web browser.'],
+  ['com.google.android.apps.maps', 'Google Maps', 'Navigation', 'Navigation and directions.'],
+  ['com.google.android.calculator', 'Calculator', 'Utilities', 'Built-in calculator.'],
+  ['com.google.android.apps.photos', 'Google Photos', 'Utilities', 'Photo gallery.'],
+  ['com.google.android.gm', 'Gmail', 'Communication', 'Email.'],
+  ['com.facebook.orca', 'Messenger', 'Communication', 'Messaging app.'],
+  ['com.whatsapp', 'WhatsApp', 'Communication', 'Messaging and calls.'],
+];
+
 async function seedAdmin() {
   const email = env.adminEmail.toLowerCase();
   const existing = await prisma.admin.findUnique({ where: { email } });
@@ -30,7 +44,7 @@ async function seedAdmin() {
 
 async function seedSettings() {
   const defaults = [
-    ['device_provider', { provider: env.defaultDeviceProvider === 'ANDROID_MANAGEMENT' ? 'ANDROID_MANAGEMENT' : 'DEMO' }],
+    ['device_provider', { provider: env.defaultDeviceProvider }],
     ['shop_info', { name: 'Phone Rental Shop', address: '', phone: '', email: '' }],
     ['restriction_defaults', { defaultStrictAllowlist: true, defaultBlockedPackages: ['com.roblox.client'] }],
   ];
@@ -38,36 +52,22 @@ async function seedSettings() {
     const existing = await prisma.setting.findUnique({ where: { key } });
     if (!existing) await prisma.setting.create({ data: { key, value } });
   }
-  await prisma.providerConfiguration.upsert({
-    where: { provider: 'DEMO' },
-    update: {},
-    create: { provider: 'DEMO' },
-  });
 }
 
-async function seedDemoInventory(admin) {
-  const devicesCount = await prisma.device.count();
+/**
+ * Starter app catalog and three policy templates. These are real, editable
+ * records (not demo data): they give a new shop useful policies to assign to
+ * real Android Enterprise devices. No devices, groups, or rentals are created.
+ */
+async function seedStarterCatalog(admin) {
   const policiesCount = await prisma.appPolicy.count();
-  if (devicesCount > 0 || policiesCount > 0) {
-    console.log('Inventory or policies already exist — skipping demo inventory seed.');
-    return;
+  if (policiesCount > 0) {
+    console.log('Application policies already exist — skipping starter catalog.');
+    return null;
   }
 
-  const appSeed = [
-    ['com.roblox.client', 'Roblox', 'Games', 'User-generated games platform. Prohibited on rental phones.'],
-    ['com.mojang.minecraftpe', 'Minecraft', 'Games', 'Sandbox game. Prohibited on rental phones.'],
-    ['com.google.android.youtube', 'YouTube', 'Entertainment', 'Video streaming.'],
-    ['com.spotify.music', 'Spotify', 'Entertainment', 'Music streaming.'],
-    ['com.android.chrome', 'Chrome', 'Browser', 'Shop-approved web browser.'],
-    ['com.google.android.apps.maps', 'Google Maps', 'Navigation', 'Navigation and directions.'],
-    ['com.google.android.calculator', 'Calculator', 'Utilities', 'Built-in calculator.'],
-    ['com.google.android.apps.photos', 'Google Photos', 'Utilities', 'Photo gallery.'],
-    ['com.google.android.gm', 'Gmail', 'Communication', 'Email.'],
-    ['com.facebook.orca', 'Messenger', 'Communication', 'Messaging app.'],
-    ['com.whatsapp', 'WhatsApp', 'Communication', 'Messaging and calls.'],
-  ];
   const apps = {};
-  for (const [packageName, appName, category, description] of appSeed) {
+  for (const [packageName, appName, category, description] of APP_SEED) {
     apps[packageName] = await prisma.application.upsert({
       where: { packageName },
       update: {},
@@ -146,6 +146,29 @@ async function seedDemoInventory(admin) {
       },
     },
   });
+
+  console.log('Seeded 11 catalog apps and 3 starter policies (NO GAMES, RENTAL BASIC, OPEN RENTAL). No devices created.');
+  return { noGames, rentalBasic, openRental };
+}
+
+/**
+ * Optional training/demo inventory. Only runs when BOTH ENABLE_DEMO_MODE=true
+ * and SEED_DEMO_DATA=true. Every record is explicitly labelled DEMO/UNMANAGED
+ * and never touches a real phone.
+ */
+async function seedDemoInventory(admin) {
+  if (!env.enableDemoMode || !env.seedDemoData) return;
+  const devicesCount = await prisma.device.count();
+  if (devicesCount > 0) {
+    console.log('Devices already exist — skipping demo inventory seed.');
+    return;
+  }
+  const catalog = await seedStarterCatalog(admin);
+  if (!catalog) {
+    console.log('Starter policies already exist — skipping demo inventory seed.');
+    return;
+  }
+  const { noGames, rentalBasic, openRental } = catalog;
 
   const deviceSeed = [
     ['PHONE-001', 'Counter A1', 'Samsung Galaxy A15', '14', 'R5CX10A1', 'DEMO', 'ENROLLED', 'ONLINE', 'AVAILABLE', 'Printed QR label attached inside battery cover.'],
@@ -348,17 +371,21 @@ async function seedDemoInventory(admin) {
     });
   }
 
-  console.log('Seeded 12 demo devices (clearly labelled DEMO/UNMANAGED), 3 policies, 4 groups, 6 rentals, and sample audit logs.');
+  console.log('Seeded 12 demo devices (clearly labelled DEMO/UNMANAGED), 4 groups, 6 rentals, and sample audit logs.');
 }
 
 async function main() {
   const admin = await seedAdmin();
   await seedSettings();
+  await seedStarterCatalog(admin);
   if (env.seedDemoData) {
     await seedDemoInventory(admin);
   } else {
-    console.log('SEED_DEMO_DATA=false — no demo inventory created.');
+    console.log('Demo inventory not seeded (ENABLE_DEMO_MODE/SEED_DEMO_DATA not both true).');
   }
+  console.log(
+    `Default provider for new devices: ${env.defaultDeviceProvider === 'DEMO' ? 'DEMO (simulation only)' : 'Android Enterprise (real phones)'}.`,
+  );
 }
 
 main()

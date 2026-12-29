@@ -7,6 +7,15 @@ const API_BASE = 'https://androidmanagement.googleapis.com/v1';
 const SCOPE = 'https://www.googleapis.com/auth/androidmanagement';
 const tokenCache = new Map();
 
+/**
+ * The API base can be redirected to a local mock server in tests only
+ * (NODE_ENV=test + ANDROID_MANAGEMENT_API_BASE). Production always talks to Google.
+ */
+function resolveApiBase() {
+  const override = process.env.NODE_ENV === 'test' ? process.env.ANDROID_MANAGEMENT_API_BASE : '';
+  return (override || API_BASE).replace(/\/+$/, '');
+}
+
 function cacheKey(serviceAccount) {
   return crypto
     .createHash('sha256')
@@ -37,71 +46,6 @@ async function getAccessToken(serviceAccount) {
   }
 }
 
-async function apiRequest({ method = 'GET', path, query, body, serviceAccount }) {
-  const token = await getAccessToken(serviceAccount);
-  const url = new URL(`${API_BASE}/${String(path).replace(/^\/+/, '')}`);
-  if (query) {
-    for (const [key, value] of Object.entries(query)) {
-      if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, String(value));
-    }
-  }
-
-  let response;
-  try {
-    response = await fetch(url, {
-      method,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-      },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(30_000),
-    });
-  } catch (error) {
-    throw new ProviderApiError(`Could not reach the Android Management API: ${error.message}`);
-  }
-
-  const text = await response.text();
-  let payload = null;
-  if (text) {
-    try {
-      payload = JSON.parse(text);
-    } catch {
-      payload = null;
-    }
-  }
-
-  if (!response.ok) {
-    const apiMessage = payload?.error?.message || text || response.statusText || 'Unknown provider error';
-    throw new ProviderApiError(
-      `Android Management API error (${response.status}): ${apiMessage}`,
-      response.status,
-      payload?.error?.status || null,
-    );
-  }
-  return payload || {};
-}
-
-function assertServiceAccount(config) {
-  const sa = config?.serviceAccount;
-  if (!sa || !sa.client_email || !sa.private_key) {
-    throw new ProviderNotConfiguredError(
-      'Android Management credentials are not configured. Add a service-account JSON key in Settings → Device Management.',
-    );
-  }
-  return sa;
-}
-
-function assertEnterprise(config) {
-  const enterprise = config?.enterpriseName;
-  if (!enterprise || !/^enterprises\/[A-Za-z0-9]+$/.test(enterprise)) {
-    throw new ProviderNotConfiguredError(
-      'Android Enterprise is not bound yet. Complete the Google sign-up flow or provide an existing enterprise name in Settings → Device Management.',
-    );
-  }
-  return enterprise;
-}
-
 function parseDate(value) {
   if (!value) return null;
   const date = new Date(value);
@@ -109,10 +53,12 @@ function parseDate(value) {
 }
 
 function latestDate(...values) {
-  return values
-    .map(parseDate)
-    .filter(Boolean)
-    .sort((a, b) => b.getTime() - a.getTime())[0] || null;
+  return (
+    values
+      .map(parseDate)
+      .filter(Boolean)
+      .sort((a, b) => b.getTime() - a.getTime())[0] || null
+  );
 }
 
 function mapRemoteDevice(remote, thresholdMinutes) {
@@ -158,7 +104,7 @@ function mapRemoteDevice(remote, thresholdMinutes) {
  * does not bypass enrollment, device-owner protections, or Google approval.
  */
 export class AndroidEnterpriseProvider extends DeviceManagementProvider {
-  constructor({ onlineThresholdMinutes = 15 } = {}) {
+  constructor({ onlineThresholdMinutes = 15, accessTokenProvider = null } = {}) {
     super({
       key: 'ANDROID_MANAGEMENT',
       label: 'Android Enterprise (Android Management API)',
@@ -173,6 +119,58 @@ export class AndroidEnterpriseProvider extends DeviceManagementProvider {
       },
     });
     this.onlineThresholdMinutes = onlineThresholdMinutes;
+    /** Test seam: tests may supply a static/fake access token instead of signing a JWT. */
+    this.accessTokenProvider = accessTokenProvider;
+  }
+
+  async getToken(serviceAccount) {
+    if (this.accessTokenProvider) return this.accessTokenProvider(serviceAccount);
+    return getAccessToken(serviceAccount);
+  }
+
+  async apiRequest({ method = 'GET', path, query, body, serviceAccount }) {
+    const token = await this.getToken(serviceAccount);
+    const url = new URL(`${resolveApiBase()}/${String(path).replace(/^\/+/, '')}`);
+    if (query) {
+      for (const [key, value] of Object.entries(query)) {
+        if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, String(value));
+      }
+    }
+
+    let response;
+    try {
+      response = await fetch(url, {
+        method,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(30_000),
+      });
+    } catch (error) {
+      throw new ProviderApiError(`Could not reach the Android Management API: ${error.message}`);
+    }
+
+    const text = await response.text();
+    let payload = null;
+    if (text) {
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        payload = null;
+      }
+    }
+
+    if (!response.ok) {
+      const apiMessage = payload?.error?.message || text || response.statusText || 'Unknown provider error';
+      throw new ProviderApiError(
+        `Android Management API error (${response.status}): ${apiMessage}`,
+        response.status,
+        payload?.error?.status || null,
+      );
+    }
+    return payload || {};
   }
 
   isConfigured(config) {
@@ -189,10 +187,25 @@ export class AndroidEnterpriseProvider extends DeviceManagementProvider {
     }
   }
 
+  serviceAccountAndEnterprise(config) {
+    const sa = config?.serviceAccount;
+    if (!sa || !sa.client_email || !sa.private_key) {
+      throw new ProviderNotConfiguredError(
+        'Android Management credentials are not configured. Add a service-account JSON key in Settings → Device Management.',
+      );
+    }
+    const enterprise = config?.enterpriseName;
+    if (!enterprise || !/^enterprises\/[A-Za-z0-9]+$/.test(enterprise)) {
+      throw new ProviderNotConfiguredError(
+        'Android Enterprise is not bound yet. Complete the Google sign-up flow or provide an existing enterprise name in Settings → Device Management.',
+      );
+    }
+    return { sa, enterprise };
+  }
+
   async verifyConfiguration(config) {
-    const sa = assertServiceAccount(config);
-    const enterprise = assertEnterprise(config);
-    const data = await apiRequest({ path: enterprise, serviceAccount: sa });
+    const { sa, enterprise } = this.serviceAccountAndEnterprise(config);
+    const data = await this.apiRequest({ path: enterprise, serviceAccount: sa });
     return {
       ok: true,
       enterpriseName: data.name || enterprise,
@@ -202,12 +215,17 @@ export class AndroidEnterpriseProvider extends DeviceManagementProvider {
   }
 
   async createSignupUrl(config, callbackUrl) {
-    const sa = assertServiceAccount(config);
+    const sa = config?.serviceAccount;
+    if (!sa?.client_email || !sa?.private_key) {
+      throw new ProviderNotConfiguredError('Save a service-account JSON key before starting Google sign-up.');
+    }
     const projectId = config.projectId || config.serviceAccount.project_id;
     if (!projectId) {
-      throw new ProviderNotConfiguredError('A Google Cloud project ID is required. It is normally read from the service-account JSON.');
+      throw new ProviderNotConfiguredError(
+        'A Google Cloud project ID is required. It is normally read from the service-account JSON.',
+      );
     }
-    const data = await apiRequest({
+    const data = await this.apiRequest({
       method: 'POST',
       path: 'signupUrls',
       query: { projectId, callbackUrl },
@@ -218,9 +236,17 @@ export class AndroidEnterpriseProvider extends DeviceManagementProvider {
   }
 
   async completeSignup(config, { signupUrlName, enterpriseToken, enterpriseDisplayName }) {
-    const sa = assertServiceAccount(config);
+    const sa = config?.serviceAccount;
+    if (!sa?.client_email || !sa?.private_key) {
+      throw new ProviderNotConfiguredError('Save a service-account JSON key before completing Google sign-up.');
+    }
     const projectId = config.projectId || config.serviceAccount.project_id;
-    const data = await apiRequest({
+    if (!projectId) {
+      throw new ProviderNotConfiguredError(
+        'A Google Cloud project ID is required. It is normally read from the service-account JSON.',
+      );
+    }
+    const data = await this.apiRequest({
       method: 'POST',
       path: 'enterprises',
       query: { projectId, signupUrlName, enterpriseToken },
@@ -230,19 +256,24 @@ export class AndroidEnterpriseProvider extends DeviceManagementProvider {
     return { enterpriseName: data.name, displayName: data.enterpriseDisplayName || null };
   }
 
-  async createEnrollmentToken(device, config = {}) {
+  async createEnrollmentToken(device, config = {}, { policyName = null } = {}) {
     this.assertDeviceBelongs(device);
-    const sa = assertServiceAccount(config);
-    const enterprise = assertEnterprise(config);
-    const data = await apiRequest({
+    const { sa, enterprise } = this.serviceAccountAndEnterprise(config);
+    const body = {
+      duration: '3600s',
+      oneTimeOnly: true,
+      // additionalData is echoed back by the API on the enrolled device, which lets
+      // PRMS match the physical phone to this inventory record.
+      additionalData: device.id,
+      // Fully managed (device owner) provisioning for shop-owned rental phones.
+      // Google's enum is PERSONAL_USAGE_DISALLOWED (not "DISALLOW_PERSONAL_USAGE").
+      allowPersonalUsage: 'PERSONAL_USAGE_DISALLOWED',
+    };
+    if (policyName) body.policyName = policyName;
+    const data = await this.apiRequest({
       method: 'POST',
       path: `${enterprise}/enrollmentTokens`,
-      body: {
-        duration: '3600s',
-        oneTimeOnly: true,
-        additionalData: device.id,
-        allowPersonalUsage: 'DISALLOW_PERSONAL_USAGE',
-      },
+      body,
       serviceAccount: sa,
     });
     return {
@@ -255,12 +286,11 @@ export class AndroidEnterpriseProvider extends DeviceManagementProvider {
   }
 
   async listRemoteDevices(config) {
-    const sa = assertServiceAccount(config);
-    const enterprise = assertEnterprise(config);
+    const { sa, enterprise } = this.serviceAccountAndEnterprise(config);
     const devices = [];
     let pageToken;
     do {
-      const data = await apiRequest({
+      const data = await this.apiRequest({
         path: `${enterprise}/devices`,
         query: { pageSize: 100, pageToken },
         serviceAccount: sa,
@@ -273,19 +303,20 @@ export class AndroidEnterpriseProvider extends DeviceManagementProvider {
 
   async refreshEnrollment(device, config = {}) {
     this.assertDeviceBelongs(device);
-    const sa = assertServiceAccount(config);
-    const enterprise = assertEnterprise(config);
+    const { sa } = this.serviceAccountAndEnterprise(config);
     let remote = null;
 
     if (device.providerDeviceName) {
-      remote = await this.getRemoteDevice(device.providerDeviceName, sa, enterprise);
+      remote = await this.getRemoteDevice(device.providerDeviceName, sa);
     }
     if (!remote) {
       const all = await this.listRemoteDevices(config);
       remote =
         all.find((item) => item.enrollmentTokenData === device.id) ||
         all.find((item) => item.enrollmentTokenName && item.enrollmentTokenName === device.enrollmentTokenName) ||
-        all.find((item) => item.name && device.serialNumber && item.hardwareInfo?.serialNumber === device.serialNumber) ||
+        all.find(
+          (item) => item.name && device.serialNumber && item.hardwareInfo?.serialNumber === device.serialNumber,
+        ) ||
         null;
     }
 
@@ -303,10 +334,12 @@ export class AndroidEnterpriseProvider extends DeviceManagementProvider {
     return { found: true, ...mapRemoteDevice(remote, this.onlineThresholdMinutes) };
   }
 
-  async getRemoteDevice(providerDeviceName, sa, enterprise) {
-    if (!providerDeviceName || !providerDeviceName.startsWith(`${enterprise}/devices/`)) return null;
+  async getRemoteDevice(providerDeviceName, sa) {
+    if (!providerDeviceName || !providerDeviceName.startsWith('enterprises/') || !providerDeviceName.includes('/devices/')) {
+      return null;
+    }
     try {
-      return await apiRequest({ path: providerDeviceName, serviceAccount: sa });
+      return await this.apiRequest({ path: providerDeviceName, serviceAccount: sa });
     } catch (error) {
       if (error instanceof ProviderApiError && error.providerStatus === 404) return null;
       throw error;
@@ -315,19 +348,17 @@ export class AndroidEnterpriseProvider extends DeviceManagementProvider {
 
   async getDeviceStatus(device, config = {}) {
     this.assertDeviceBelongs(device);
-    const sa = assertServiceAccount(config);
-    const enterprise = assertEnterprise(config);
+    const { sa } = this.serviceAccountAndEnterprise(config);
     if (!device.providerDeviceName) {
       throw new ProviderApiError('This device is not enrolled with Android Enterprise yet. Complete enrollment first.');
     }
-    const remote = await apiRequest({ path: device.providerDeviceName, serviceAccount: sa });
+    const remote = await this.apiRequest({ path: device.providerDeviceName, serviceAccount: sa });
     return { found: true, ...mapRemoteDevice(remote, this.onlineThresholdMinutes) };
   }
 
   async syncPolicy(device, devicePolicy, policy, config = {}) {
     this.assertDeviceBelongs(device);
-    const sa = assertServiceAccount(config);
-    const enterprise = assertEnterprise(config);
+    const { sa, enterprise } = this.serviceAccountAndEnterprise(config);
     if (!device.providerDeviceName) {
       throw new ProviderApiError('This device is not enrolled with Android Enterprise yet. Complete enrollment first.');
     }
@@ -346,7 +377,7 @@ export class AndroidEnterpriseProvider extends DeviceManagementProvider {
     });
 
     const updateMask = 'applications,playStoreMode,advancedSecurityOverrides.untrustedAppsPolicy';
-    const remotePolicy = await apiRequest({
+    const remotePolicy = await this.apiRequest({
       method: 'PATCH',
       path: policyName,
       query: { updateMask },
@@ -363,7 +394,7 @@ export class AndroidEnterpriseProvider extends DeviceManagementProvider {
 
     // Assign this policy to the managed device. This is what asks Android
     // Device Policy to fetch and apply the new policy.
-    await apiRequest({
+    await this.apiRequest({
       method: 'PATCH',
       path: device.providerDeviceName,
       query: { updateMask: 'policyName' },
@@ -371,7 +402,7 @@ export class AndroidEnterpriseProvider extends DeviceManagementProvider {
       serviceAccount: sa,
     });
 
-    const remoteDevice = await apiRequest({ path: device.providerDeviceName, serviceAccount: sa });
+    const remoteDevice = await this.apiRequest({ path: device.providerDeviceName, serviceAccount: sa });
     const mapped = mapRemoteDevice(remoteDevice, this.onlineThresholdMinutes);
     const applied =
       mapped.appliedPolicyName === policyName &&

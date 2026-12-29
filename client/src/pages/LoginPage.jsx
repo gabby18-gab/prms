@@ -17,10 +17,6 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { errorMessage, fieldError } from '../lib/api.js';
 import { Alert, Button, Field, Input } from '../components/ui.jsx';
 
-const DEMO_EMAIL = 'admin@prms.local';
-const DEMO_PASSWORD = 'Admin@12345!';
-const SHOW_DEMO_HINT = import.meta.env.VITE_SHOW_DEMO_HINT === 'true';
-
 const FEATURES = [
   { icon: Smartphone, title: 'Device inventory', text: 'Track every rental phone, its enrollment, and live connection state.' },
   { icon: ShieldCheck, title: 'App restrictions', text: 'Block games and limit distractions with reusable app policies.' },
@@ -70,13 +66,6 @@ export default function LoginPage() {
     } finally {
       setSubmitting(false);
     }
-  };
-
-  const fillDemo = () => {
-    setEmail(DEMO_EMAIL);
-    setPassword(DEMO_PASSWORD);
-    setFieldErrors({});
-    setError(null);
   };
 
   return (
@@ -225,29 +214,6 @@ export default function LoginPage() {
               </Button>
             </form>
 
-            {SHOW_DEMO_HINT && (
-              <div className="mt-6 rounded-xl border border-violet-200 bg-violet-50 p-4">
-                <div className="flex items-center justify-between gap-3">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-violet-800">Local demo seed</p>
-                  <button
-                    type="button"
-                    onClick={fillDemo}
-                    className="text-xs font-semibold text-violet-700 underline underline-offset-2 hover:text-violet-900"
-                  >
-                    Fill credentials
-                  </button>
-                </div>
-                <p className="mt-2 font-mono text-xs leading-relaxed text-violet-950">
-                  {DEMO_EMAIL}
-                  <br />
-                  {DEMO_PASSWORD}
-                </p>
-                <p className="mt-2 text-[11px] leading-relaxed text-violet-800/80">
-                  Only valid when the local database was seeded with these values. This hint is controlled by
-                  VITE_SHOW_DEMO_HINT and should be disabled in production.
-                </p>
-              </div>
-            )}
           </div>
 
           <p className="mt-6 flex items-center justify-center gap-2 text-center text-xs text-slate-400">

@@ -10,12 +10,26 @@ const ENTERPRISE_RE = /^enterprises\/[A-Za-z0-9]+$/;
 
 function normalizeProvider(value) {
   const upper = String(value || '').toUpperCase();
-  if (!['DEMO', 'ANDROID_MANAGEMENT'].includes(upper)) {
+  if (upper === 'DEMO') {
+    if (!env.enableDemoMode) {
+      throw new AppError(
+        409,
+        'DEMO_MODE_DISABLED',
+        'Demo mode is disabled on this server. PRMS manages real phones through Android Enterprise.',
+      );
+    }
+    return 'DEMO';
+  }
+  if (upper !== ANDROID_KEY) {
     throw new ValidationError('Unsupported device management provider.', {
-      provider: 'Must be DEMO or ANDROID_MANAGEMENT.',
+      provider: 'Must be ANDROID_MANAGEMENT.',
     });
   }
   return upper;
+}
+
+function fallbackProvider() {
+  return env.enableDemoMode && env.defaultDeviceProvider === 'DEMO' ? 'DEMO' : ANDROID_KEY;
 }
 
 export function validateCallbackUrl(value) {
@@ -112,28 +126,30 @@ export async function getProviderConfig(providerKey = ANDROID_KEY) {
 export async function getActiveProviderKey() {
   const setting = await prisma.setting.findUnique({ where: { key: ACTIVE_PROVIDER_KEY } });
   const active = setting?.value?.provider;
-  if (['DEMO', 'ANDROID_MANAGEMENT'].includes(active)) return active;
-  return env.defaultDeviceProvider === ANDROID_KEY ? ANDROID_KEY : 'DEMO';
+  if (active === ANDROID_KEY) return active;
+  // A stored DEMO selection is only honoured while the optional simulation mode is enabled.
+  if (active === 'DEMO' && env.enableDemoMode) return active;
+  return fallbackProvider();
 }
 
 export async function ensureActiveProviderSetting() {
+  const active = await getActiveProviderKey();
   const existing = await prisma.setting.findUnique({ where: { key: ACTIVE_PROVIDER_KEY } });
-  if (existing) return existing.value?.provider || 'DEMO';
-  const active = env.defaultDeviceProvider === ANDROID_KEY ? ANDROID_KEY : 'DEMO';
+  if (existing) {
+    if (existing.value?.provider !== active) {
+      await prisma.setting.update({ where: { key: ACTIVE_PROVIDER_KEY }, data: { value: { provider: active } } });
+    }
+    return active;
+  }
   await prisma.setting.create({ data: { key: ACTIVE_PROVIDER_KEY, value: { provider: active } } });
   return active;
 }
 
 export async function setActiveProvider(providerValue) {
   const provider = normalizeProvider(providerValue);
-  if (provider === ANDROID_KEY) {
-    const config = await getProviderConfig(ANDROID_KEY);
-    if (!androidProvider.isConfigured(config)) {
-      throw new ProviderNotConfiguredError(
-        'Configure and verify Android Enterprise credentials and an enterprise binding before activating it.',
-      );
-    }
-  }
+  // Android Enterprise does not require credentials to be selected: devices
+  // registered before setup are real Android Enterprise records, and their
+  // enrollment/sync attempts honestly report NOT_CONFIGURED until Google is connected.
   await prisma.setting.upsert({
     where: { key: ACTIVE_PROVIDER_KEY },
     update: { value: { provider } },
@@ -234,14 +250,13 @@ export async function verifyAndroidConnection() {
   }
 }
 
-export async function startAndroidSignup(callbackUrlInput) {
+export async function startAndroidSignup(callbackUrlInput, { origin = null } = {}) {
   const config = await getProviderConfig(ANDROID_KEY);
   if (!config.serviceAccount) {
     throw new ProviderNotConfiguredError('Save a service-account key before starting Google sign-up.');
   }
-  const callbackUrl = validateCallbackUrl(
-    callbackUrlInput || config.callbackUrl || `${env.clientOrigins[0]}/settings`,
-  );
+  const fallbackCallback = `${(origin || env.clientOrigins[0]).replace(/\/+$/, '')}/settings`;
+  const callbackUrl = validateCallbackUrl(callbackUrlInput || config.callbackUrl || fallbackCallback);
   const result = await androidProvider.createSignupUrl(config, callbackUrl);
   await prisma.providerConfiguration.upsert({
     where: { provider: ANDROID_KEY },
@@ -310,14 +325,15 @@ export async function getProviderSessionSummary() {
   const configured = !configError && androidProvider.isConfigured(config);
   return {
     activeProvider,
-    isDemo: activeProvider === 'DEMO',
+    isDemo: androidProvider.isDemo && activeProvider === 'DEMO',
+    demoEnabled: env.enableDemoMode,
     androidConfigured: configured,
     androidEnterpriseName: config.enterpriseName || row?.enterpriseName || null,
     androidLastError: configError || row?.lastError || null,
   };
 }
 
-export async function getProviderSummary() {
+export async function getProviderSummary(req = null) {
   const activeProvider = await getActiveProviderKey();
   const row = await getAndroidRow();
   let config;
@@ -331,8 +347,18 @@ export async function getProviderSummary() {
   const configured = !configError && androidProvider.isConfigured(config);
   const secure = env.isProduction || env.cookieSecure;
 
+  // Prefer the origin the admin is actually using (single-origin deployment);
+  // fall back to CLIENT_ORIGIN when called outside a request (seed, tests).
+  let requestOrigin = null;
+  if (req?.get?.('host')) {
+    const forwarded = String(req.get('x-forwarded-proto') || '').split(',')[0].trim();
+    const protocol = env.trustProxy > 0 && forwarded ? forwarded : req.protocol;
+    requestOrigin = `${protocol}://${req.get('host')}`;
+  }
+
   return {
     activeProvider,
+    demoEnabled: env.enableDemoMode,
     providers: listProviders()
       .filter((provider) => provider.key !== 'UNMANAGED')
       .map((provider) => ({
@@ -340,7 +366,7 @@ export async function getProviderSummary() {
         configured: provider.key === 'DEMO' ? true : configured,
       })),
     demo: {
-      available: true,
+      available: env.enableDemoMode,
       label: demoProvider.label,
     },
     android: {
@@ -356,7 +382,7 @@ export async function getProviderSummary() {
       pendingSignup: row?.pendingSignupName
         ? { signupUrlName: row.pendingSignupName, url: row.pendingSignupUrl, callbackUrl: row.pendingCallbackUrl }
         : null,
-      callbackUrlSuggestion: `${env.clientOrigins[0]}/settings`,
+      callbackUrlSuggestion: `${(requestOrigin || env.clientOrigins[0]).replace(/\/+$/, '')}/settings`,
     },
     securityNotice:
       'Service-account JSON is encrypted at rest and is never returned to the browser. Google sign-up callback URLs must be HTTPS (localhost HTTP is accepted only for local testing).',

@@ -180,6 +180,10 @@ export async function updatePolicy(id, input, req) {
         where: { id: assignment.id },
         data: {
           desiredVersion: newVersion,
+          // The desired policy has not been published yet. Clearing the remote
+          // version prevents a status refresh from "confirming" the old remote
+          // policy as if it were the new desired version.
+          providerPolicyVersion: null,
           syncStatus: staysNotConfigured ? 'NOT_CONFIGURED' : 'PENDING',
           syncMessage: notConfigured
             ? 'This device is unmanaged and cannot receive the updated policy.'
