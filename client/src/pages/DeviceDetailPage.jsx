@@ -779,7 +779,7 @@ export default function DeviceDetailPage() {
                               <Badge tone={qrExpired ? 'red' : 'amber'} dot>
                                 {qrExpired ? 'QR expired' : `Expires ${formatDateTime(qrExpiresAt)}`}
                               </Badge>
-                              <Badge tone="slate">One-time use</Badge>
+                              <Badge tone="slate">Can be retried until expiry</Badge>
                               <Badge tone="blue">Work profile</Badge>
                             </div>
                             {tokenValue && (
@@ -820,6 +820,43 @@ export default function DeviceDetailPage() {
                                   </div>
                                 )}
                               </div>
+                            )}
+                            {qrPayload && (
+                              <details className="rounded-xl border border-slate-200 bg-white p-3">
+                                <summary className="cursor-pointer text-xs font-semibold text-slate-700">
+                                  Phone says it could not set up the work profile? Open this
+                                </summary>
+                                <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-start">
+                                  <div className="mx-auto w-fit shrink-0 rounded-xl border border-slate-200 bg-white p-2 sm:mx-0">
+                                    <QRCodeSVG
+                                      value={qrPayload}
+                                      size={132}
+                                      level="M"
+                                      marginSize={0}
+                                      title={`Android Device Policy in-app enrollment QR for ${device.deviceCode}`}
+                                    />
+                                  </div>
+                                  <div className="space-y-2 text-[12px] leading-relaxed text-slate-600">
+                                    <p>
+                                      <span className="font-semibold text-slate-800">Try the in-app QR instead:</span>{' '}
+                                      open the <span className="font-semibold">Android Device Policy</span> app on the
+                                      phone, choose <span className="font-semibold">Scan QR code</span> (or enter the
+                                      code above), and scan this smaller QR. This uses Google&apos;s direct provisioning
+                                      data inside the app instead of the Play Store link.
+                                    </p>
+                                    <p>
+                                      <span className="font-semibold text-slate-800">If it still fails:</span> on the
+                                      phone remove any old <span className="font-semibold">Work profile</span> (Settings
+                                      → Accounts / Users), turn off any app cloner / dual-apps / parallel apps feature,
+                                      uninstall <span className="font-semibold">Android Device Policy</span>, update{' '}
+                                      <span className="font-semibold">Google Play services</span>, restart the phone,
+                                      reinstall Android Device Policy from Google Play, then click{' '}
+                                      <span className="font-semibold">Generate new QR</span> here and try again within
+                                      the hour.
+                                    </p>
+                                  </div>
+                                </div>
+                              </details>
                             )}
                             {device.enrollmentTokenName && (
                               <p className="break-all text-[11px] text-slate-400">

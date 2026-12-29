@@ -369,7 +369,8 @@ test('registers a real device, creates an enrollment QR token, and matches the e
   assert.ok(qr['android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME']);
   // One-time work-profile token request (enum value verified against Google's discovery document).
   assert.equal(mock.lastEnrollmentTokenBody.allowPersonalUsage, 'PERSONAL_USAGE_ALLOWED');
-  assert.equal(mock.lastEnrollmentTokenBody.oneTimeOnly, true);
+  // Work-profile tokens can be retried for their full hour after a failed attempt.
+  assert.equal(mock.lastEnrollmentTokenBody.oneTimeOnly, false);
   assert.equal(mock.lastEnrollmentTokenBody.additionalData, state.device.id);
   assert.equal(mock.lastEnrollmentTokenBody.policyName, undefined);
   const tokenCall = mock.requests.find((r) => r.path === `/v1/${ENTERPRISE}/enrollmentTokens`);
@@ -620,6 +621,7 @@ test('full-management enrollment stays available on request and needs a factory 
     .expect(201);
   assert.equal(enrollment.body.enrollmentMode, 'FULLY_MANAGED');
   assert.equal(mock.lastEnrollmentTokenBody.allowPersonalUsage, 'PERSONAL_USAGE_DISALLOWED');
+  assert.equal(mock.lastEnrollmentTokenBody.oneTimeOnly, true);
   assert.equal(mock.lastEnrollmentTokenBody.additionalData, deviceId);
   assert.match(enrollment.body.message, /factory-reset/i);
   assert.doesNotMatch(enrollment.body.message, /No factory reset needed/i);

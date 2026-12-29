@@ -261,7 +261,11 @@ export class AndroidEnterpriseProvider extends DeviceManagementProvider {
     const { sa, enterprise } = this.serviceAccountAndEnterprise(config);
     const body = {
       duration: '3600s',
-      oneTimeOnly: true,
+      // Work-profile enrollment is often retried after a first failed attempt on the
+      // phone. A single-use token would be consumed by that failed attempt and every
+      // retry would fail with the same generic Google error, so work-profile tokens
+      // stay usable for their full 1-hour lifetime. Fully-managed tokens remain single-use.
+      oneTimeOnly: enrollmentMode === 'FULLY_MANAGED',
       // additionalData is echoed back by the API on the enrolled device, which lets
       // PRMS match the physical phone to this inventory record.
       additionalData: device.id,

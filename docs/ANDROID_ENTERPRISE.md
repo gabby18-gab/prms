@@ -23,8 +23,9 @@ enrollment does.
   - **Work profile (default, no factory reset)** - Google's `PERSONAL_USAGE_ALLOWED` token.
     The PRMS page shows a QR code that encodes Google's enrollment link
     (`https://enterprise.google.com/android/enroll?et=...`), so the phone's normal camera/QR
-    scanner can open it directly. The page also shows that link and the one-time code for
-    manual entry. In Google Play / **Android Device Policy** (installed automatically or from
+    scanner can open it directly. The page also shows that link, the manual code, and a
+    secondary QR of Google's raw provisioning payload for scanning inside the Android Device
+    Policy app if the link flow fails. In Google Play / **Android Device Policy** (installed automatically or from
     the Play Store), the user follows the prompts. Google creates a managed work profile for
     the shop; the phone's personal apps and data stay untouched. Policy app rules apply to the
     work profile. The phone needs Google Play services and a Google account.
@@ -145,7 +146,8 @@ it never contacts a phone and is not part of normal operation.)
    Register device) and open its detail page. Pick the **enrollment method for the next QR
    code**: **Work profile - no factory reset** (default) or **Fully managed - factory
    reset**. Click **Create enrollment QR**. The QR, manual code and enrollment link are
-   valid for **1 hour** and are one-time use. The page shows the token expiry and method.
+   valid for **1 hour**. Work-profile codes can be retried until they expire; fully-managed
+   codes are single-use. The page shows the token expiry and method.
 7. Enroll the phone:
    - **Work profile (default):** on the already-set-up phone signed in with a Google
      account, scan the QR with the phone camera and open the enrollment link. Google Play
@@ -172,7 +174,7 @@ it never contacts a phone and is not part of normal operation.)
 | Device policy `appliedVersion` | Remote device `appliedPolicyVersion` when `appliedPolicyName` matches |
 | Enrollment / online status | Remote device `state`, `lastStatusReportTime`, `lastPolicySyncTime` |
 | `ONLINE` | Enrolled, in an active state, and seen within `ONLINE_THRESHOLD_MINUTES` (default 15) |
-| Enrollment token | `enterprise/enrollmentTokens` (`duration: 3600s`, `oneTimeOnly: true`, `additionalData: device.id`, `allowPersonalUsage: PERSONAL_USAGE_ALLOWED` for work profile (default) or `PERSONAL_USAGE_DISALLOWED` for fully managed; stored on the device as `enrollmentMode`) |
+| Enrollment token | `enterprise/enrollmentTokens` (`duration: 3600s`, `additionalData: device.id`, `oneTimeOnly: false` for work profile (retry until expiry) or `true` for fully managed, `allowPersonalUsage: PERSONAL_USAGE_ALLOWED` for work profile (default) or `PERSONAL_USAGE_DISALLOWED` for fully managed; stored on the device as `enrollmentMode`) |
 | ALLOWED app | `applications[].installType = AVAILABLE` |
 | BLOCKED app | `applications[].installType = BLOCKED` |
 | Strict allowlist on | `playStoreMode = WHITELIST`, `advancedSecurityOverrides.untrustedAppsPolicy = DISALLOW_INSTALL` |
@@ -214,7 +216,8 @@ phone while configuring the rental, or extend the provider to use `FORCE_INSTALL
 | Verify fails with 404 | Enterprise name does not exist in this project or was mistyped. Enterprise names look like `enterprises/LC01234567`. |
 | Google sign-up says the account is already managed or not eligible | Use a Google account not already bound to an Android Enterprise, or bind the existing enterprise name manually. See section 2. |
 | "Complete sign-up" returns 409 `SIGNUP_NOT_STARTED` | The pending sign-up was lost (e.g. server restarted after a database reset, or credentials were changed). Start the sign-up flow again. |
-| QR code expires before use | Tokens last 1 hour and are single-use. Generate a new QR code on the device page. |
+| QR code expires before use | Tokens last 1 hour (work-profile codes can be retried during that hour; fully-managed codes are single-use). Generate a new QR code on the device page. |
+| Phone shows "Couldn't set up your work profile - contact your IT department" | Usually device-side: a partial old work profile / previous Android Device Policy state, an app cloner/dual-apps feature, outdated Google Play services, low storage, or an expired code. Remove any existing work profile, uninstall Android Device Policy, update Google Play services, restart the phone, generate a fresh QR, then use the in-app QR (expand "Phone says it could not set up the work profile?") or enter the manual code in Android Device Policy. |
 | QR opens "site can't be reached" on the phone | The QR was created for **Fully managed** and scanned on a live phone, or a **Work profile** QR was scanned from inside the Android Device Policy app instead of the camera. Work-profile QRs encode the enrollment link and are meant for the phone camera; fully-managed QRs are only understood by the factory-reset setup wizard. Regenerate the QR with the matching method. |
 | Work profile app cannot reach Google Play / Play Store missing | Work profile enrollment needs Google Play services and the Play Store on the phone (signed in with a Google account). Update Play services, sign in, and install Android Device Policy. |
 | Work profile policy does not control personal apps | Expected: work-profile policies apply to the managed work profile only. Choose **Fully managed - factory reset** if you need whole-device control. |
