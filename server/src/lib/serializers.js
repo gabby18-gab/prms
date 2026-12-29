@@ -13,11 +13,13 @@ export function serializeAdmin(admin) {
 
 export function serializeDevice(device, { includeQr = false } = {}) {
   if (!device) return null;
-  const { enrollmentQrData, ...rest } = device;
+  const { enrollmentQrData, enrollmentTokenValue, ...rest } = device;
   return {
     ...rest,
     enrollmentQrAvailable: Boolean(enrollmentQrData),
-    ...(includeQr ? { enrollmentQrData } : {}),
+    // The QR payload and its manual-entry token are one-time enrollment secrets:
+    // only include them in the detail response while the token is still valid.
+    ...(includeQr ? { enrollmentQrData, enrollmentTokenValue } : {}),
   };
 }
 

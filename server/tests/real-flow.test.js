@@ -141,7 +141,7 @@ async function handleMockRequest(req, res) {
   // POST /v1/enterprises/LC00MOCK1/enrollmentTokens
   if (req.method === 'POST' && pathname === `/v1/${ENTERPRISE}/enrollmentTokens`) {
     mock.lastEnrollmentTokenBody = body;
-    if (body?.allowPersonalUsage !== 'PERSONAL_USAGE_DISALLOWED') {
+    if (!['PERSONAL_USAGE_ALLOWED', 'PERSONAL_USAGE_DISALLOWED'].includes(body?.allowPersonalUsage)) {
       return sendJson(res, 400, {
         error: { code: 400, status: 'INVALID_ARGUMENT', message: `Invalid allowPersonalUsage: ${body?.allowPersonalUsage}` },
       });
@@ -165,7 +165,7 @@ async function handleMockRequest(req, res) {
         'android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION':
           'https://play.google.com/managed/downloadManagingApp?identifier=setup',
         'android.app.extra.PROVISIONING_ADMIN_EXTRAS_BUNDLE': {
-          'com.google.android.apps.work.clouddpc.EXTRA_ENROLLMENT_TOKEN': 'mock',
+          'com.google.android.apps.work.clouddpc.EXTRA_ENROLLMENT_TOKEN': `mock-enrollment-value-${mock.tokenCounter}`,
         },
       }),
     };
@@ -356,10 +356,19 @@ test('registers a real device, creates an enrollment QR token, and matches the e
   assert.equal(enrollment.body.enrolled, false);
   assert.equal(enrollment.body.tokenName, `${ENTERPRISE}/enrollmentTokens/tok-1`);
   assert.equal(enrollment.body.device.enrollmentStatus, 'PENDING');
+  // Default mode is a work profile: enrolls from the Android Device Policy app on an
+  // already-set-up phone without a factory reset, so Google must allow personal usage.
+  assert.equal(enrollment.body.enrollmentMode, 'WORK_PROFILE');
+  assert.equal(enrollment.body.tokenValue, 'mock-enrollment-value-1');
+  assert.equal(
+    enrollment.body.enrollmentLink,
+    'https://enterprise.google.com/android/enroll?et=mock-enrollment-value-1',
+  );
+  assert.match(enrollment.body.message, /No factory reset needed/i);
   const qr = JSON.parse(enrollment.body.qrCode);
   assert.ok(qr['android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME']);
-  // One-time, fully managed token request (enum value verified against Google's discovery document).
-  assert.equal(mock.lastEnrollmentTokenBody.allowPersonalUsage, 'PERSONAL_USAGE_DISALLOWED');
+  // One-time work-profile token request (enum value verified against Google's discovery document).
+  assert.equal(mock.lastEnrollmentTokenBody.allowPersonalUsage, 'PERSONAL_USAGE_ALLOWED');
   assert.equal(mock.lastEnrollmentTokenBody.oneTimeOnly, true);
   assert.equal(mock.lastEnrollmentTokenBody.additionalData, state.device.id);
   assert.equal(mock.lastEnrollmentTokenBody.policyName, undefined);
@@ -369,6 +378,8 @@ test('registers a real device, creates an enrollment QR token, and matches the e
   const detailWithQr = await agent.get(`/api/devices/${state.device.id}`).expect(200);
   assert.equal(detailWithQr.body.device.enrollmentStatus, 'PENDING');
   assert.equal(detailWithQr.body.device.enrollmentQrData, enrollment.body.qrCode);
+  assert.equal(detailWithQr.body.device.enrollmentTokenValue, 'mock-enrollment-value-1');
+  assert.equal(detailWithQr.body.device.enrollmentMode, 'WORK_PROFILE');
   assert.equal(typeof detailWithQr.body.device.enrollmentTokenExpiresAt, 'string');
 
   // Phone is still unprovisioned: no fake enrollment.
@@ -392,6 +403,7 @@ test('registers a real device, creates an enrollment QR token, and matches the e
   assert.equal(matched.body.device.model, 'Mock Pixel 8');
   assert.equal(matched.body.device.androidVersion, '15');
   assert.equal(matched.body.device.enrollmentQrData, undefined);
+  assert.equal(matched.body.device.enrollmentTokenValue, undefined);
   assert.equal(matched.body.device.enrollmentTokenName, null);
 
   const status = await agent.get(`/api/devices/${state.device.id}/status`).expect(200);
@@ -587,6 +599,43 @@ test('Google API errors are recorded as FAILED and never as SYNCED, then recover
   assert.ok(statuses.includes('FAILED'));
   assert.ok(statuses.includes('PENDING'));
   assert.ok(!statuses.includes('DEMO_SIMULATED'));
+});
+
+test('full-management enrollment stays available on request and needs a factory reset', async () => {
+  const created = await agent
+    .post('/api/devices')
+    .send({ name: 'Shop Phone', model: 'Google Pixel 8', androidVersion: '15', serialNumber: 'REAL-SN-0002' })
+    .expect(201);
+  const deviceId = created.body.device.id;
+
+  const badMode = await agent
+    .post(`/api/devices/${deviceId}/enrollment`)
+    .send({ mode: 'NOT_A_MODE' })
+    .expect(422);
+  assert.equal(badMode.body.error.code, 'VALIDATION_ERROR');
+
+  const enrollment = await agent
+    .post(`/api/devices/${deviceId}/enrollment`)
+    .send({ mode: 'FULLY_MANAGED' })
+    .expect(201);
+  assert.equal(enrollment.body.enrollmentMode, 'FULLY_MANAGED');
+  assert.equal(mock.lastEnrollmentTokenBody.allowPersonalUsage, 'PERSONAL_USAGE_DISALLOWED');
+  assert.equal(mock.lastEnrollmentTokenBody.additionalData, deviceId);
+  assert.match(enrollment.body.message, /factory-reset/i);
+  assert.doesNotMatch(enrollment.body.message, /No factory reset needed/i);
+
+  const detail = await agent.get(`/api/devices/${deviceId}`).expect(200);
+  assert.equal(detail.body.device.enrollmentMode, 'FULLY_MANAGED');
+  assert.equal(typeof detail.body.device.enrollmentTokenValue, 'string');
+
+  // The QR payload and manual code are one-time secrets: never exposed once the token expires.
+  await prisma.device.update({
+    where: { id: deviceId },
+    data: { enrollmentTokenExpiresAt: new Date(Date.now() - 1000) },
+  });
+  const expired = await agent.get(`/api/devices/${deviceId}`).expect(200);
+  assert.equal(expired.body.device.enrollmentQrData, undefined);
+  assert.equal(expired.body.device.enrollmentTokenValue, undefined);
 });
 
 test('every provider call used the mock API with a bearer token; no demo rows were created', async () => {

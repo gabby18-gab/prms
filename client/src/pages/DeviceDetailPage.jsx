@@ -7,6 +7,8 @@ import {
   CheckCircle2,
   ClipboardList,
   Clock,
+  Copy,
+  ExternalLink,
   Info,
   Layers,
   Pencil,
@@ -274,6 +276,24 @@ export default function DeviceDetailPage() {
 
   // QR payload returned by the most recent enrollment request (kept until checked/enrolled).
   const [qr, setQr] = useState(null);
+  // Method for the NEXT enrollment QR. Default: work profile (no factory reset).
+  const [enrollMode, setEnrollMode] = useState('WORK_PROFILE');
+  const [copied, setCopied] = useState('');
+
+  useEffect(() => {
+    if (device?.enrollmentMode) setEnrollMode(device.enrollmentMode);
+  }, [device?.enrollmentMode]);
+
+  const copyText = async (label, text) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(label);
+      toast.success(`${label} copied.`);
+      window.setTimeout(() => setCopied((current) => (current === label ? '' : current)), 2500);
+    } catch {
+      toast.error('Could not copy automatically. Select the text and copy it manually.');
+    }
+  };
 
   const load = useCallback(
     async ({ silent = false } = {}) => {
@@ -330,7 +350,7 @@ export default function DeviceDetailPage() {
   const handleEnroll = async () => {
     setEnrolling(true);
     try {
-      const response = await api.post(`/devices/${id}/enrollment`, {});
+      const response = await api.post(`/devices/${id}/enrollment`, { mode: enrollMode });
       const data = response.data;
       // The mutation response carries a lighter device shape than the detail
       // endpoint, so always re-read the full record instead of merging it.
@@ -339,7 +359,15 @@ export default function DeviceDetailPage() {
         toast.warning(data.message, { duration: 7000 });
         await load({ silent: true });
       } else {
-        setQr({ qrCode: data.qrCode, expiresAt: data.expiresAt, tokenName: data.tokenName });
+        setCopied('');
+        setQr({
+          qrCode: data.qrCode,
+          expiresAt: data.expiresAt,
+          tokenName: data.tokenName,
+          tokenValue: data.tokenValue || null,
+          enrollmentLink: data.enrollmentLink || null,
+          mode: data.enrollmentMode || enrollMode,
+        });
         toast.info(data.message, { duration: 9000 });
         await load({ silent: true });
       }
@@ -436,6 +464,13 @@ export default function DeviceDetailPage() {
   const qrExpiresAt = qr?.expiresAt || device.enrollmentTokenExpiresAt || null;
   const qrExpired = Boolean(qrExpiresAt && new Date(qrExpiresAt).getTime() <= Date.now());
   const showQr = isAndroid && !archived && device.enrollmentStatus !== 'ENROLLED' && qrPayload && !qrExpired;
+  // Older tokens were always created for a fully managed (factory-reset) device.
+  const activeMode = qr?.mode || device.enrollmentMode || (qrPayload ? 'FULLY_MANAGED' : enrollMode);
+  const tokenValue = qr?.tokenValue || device.enrollmentTokenValue || null;
+  const enrollmentLink =
+    qr?.enrollmentLink ||
+    (tokenValue ? `https://enterprise.google.com/android/enroll?et=${encodeURIComponent(tokenValue)}` : null);
+  const isWorkProfile = activeMode === 'WORK_PROFILE';
 
   return (
     <div>
@@ -619,7 +654,7 @@ export default function DeviceDetailPage() {
               title="Device enrollment"
               description={
                 isAndroid
-                  ? 'Enroll the factory-reset phone as a fully managed Android Enterprise device.'
+                  ? 'Connect this phone to Android Enterprise. Work profile enrollment needs no factory reset.'
                   : 'This device was registered before Android Enterprise was enabled, so it has no enrollment workflow. Register a new device to manage it.'
               }
               icon={QrCode}
@@ -651,10 +686,64 @@ export default function DeviceDetailPage() {
             >
               {isAndroid && (
                 <div className="space-y-4">
+                  {device.enrollmentStatus !== 'ENROLLED' && (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                      <p className="text-sm font-semibold text-slate-900">Enrollment method for the next QR code</p>
+                      <div className="mt-3 grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Enrollment method">
+                        {[
+                          {
+                            value: 'WORK_PROFILE',
+                            title: 'Work profile - no factory reset',
+                            description:
+                              'Use on a phone that is already set up. Install Android Device Policy from Google Play, scan the QR, and the shop gets a managed work profile while personal data stays untouched.',
+                          },
+                          {
+                            value: 'FULLY_MANAGED',
+                            title: 'Fully managed - factory reset',
+                            description:
+                              'Full control of the whole phone as a shop-owned device. Requires a factory reset and scanning the QR in the first-boot setup wizard.',
+                          },
+                        ].map((option) => (
+                          <label
+                            key={option.value}
+                            className={cx(
+                              'flex cursor-pointer gap-3 rounded-xl border p-3 transition',
+                              enrollMode === option.value
+                                ? 'border-brand-500 bg-white shadow-sm ring-1 ring-brand-500'
+                                : 'border-slate-200 bg-white/60 hover:border-slate-300',
+                            )}
+                          >
+                            <input
+                              type="radio"
+                              name="enrollment-mode"
+                              className="mt-1 h-4 w-4 accent-brand-600"
+                              value={option.value}
+                              checked={enrollMode === option.value}
+                              onChange={() => setEnrollMode(option.value)}
+                            />
+                            <span>
+                              <span className="block text-sm font-semibold text-slate-900">{option.title}</span>
+                              <span className="mt-0.5 block text-xs leading-relaxed text-slate-600">
+                                {option.description}
+                              </span>
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                      {showQr && qrPayload && activeMode !== enrollMode && (
+                        <p className="mt-3 text-xs leading-relaxed text-amber-700">
+                          The QR code shown below was created for{' '}
+                          {activeMode === 'FULLY_MANAGED' ? 'full device management (factory reset)' : 'work profile'}.
+                          Click <span className="font-semibold">Generate new QR</span> to create one for{' '}
+                          {enrollMode === 'FULLY_MANAGED' ? 'full device management' : 'work profile'}.
+                        </p>
+                      )}
+                    </div>
+                  )}
                   {device.enrollmentStatus === 'ENROLLED' ? (
                     <Alert tone="success" icon={CheckCircle2} title="Enrolled with Android Enterprise">
                       The phone is enrolled and managed. Provider device:{' '}
-                      <Mono className="break-all">{device.providerDeviceName || '—'}</Mono>
+                      <Mono className="break-all">{device.providerDeviceName || '-'}</Mono>
                     </Alert>
                   ) : showQr ? (
                     <div className="grid gap-5 sm:grid-cols-[auto_1fr]">
@@ -668,36 +757,121 @@ export default function DeviceDetailPage() {
                         />
                       </div>
                       <div className="min-w-0 space-y-3">
-                        <div>
-                          <p className="text-sm font-semibold text-slate-900">Scan this QR code during setup</p>
-                          <p className="mt-1 text-[13px] leading-relaxed text-slate-600">
-                            On the <span className="font-semibold">factory-reset</span> phone, tap the welcome screen six
-                            times to enter QR provisioning, connect to Wi-Fi, then scan this one-time code. The phone
-                            enrolls as a fully managed device owned by the shop.
-                          </p>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2 text-xs">
-                          <Badge tone={qrExpired ? 'red' : 'amber'} dot>
-                            {qrExpired ? 'QR expired' : `Expires ${formatDateTime(qrExpiresAt)}`}
-                          </Badge>
-                          <Badge tone="slate">One-time use</Badge>
-                        </div>
-                        {device.enrollmentTokenName && (
-                          <p className="break-all text-[11px] text-slate-400">
-                            Token: <Mono>{device.enrollmentTokenName}</Mono>
-                          </p>
+                        {isWorkProfile ? (
+                          <>
+                            <div>
+                              <p className="text-sm font-semibold text-slate-900">
+                                Scan this QR code in the Android Device Policy app
+                              </p>
+                              <p className="mt-1 text-[13px] leading-relaxed text-slate-600">
+                                <span className="font-semibold">No factory reset is needed.</span> On the phone, install{' '}
+                                <span className="font-semibold">Android Device Policy</span> from Google Play, open it,
+                                and scan this one-time code. Google creates a work profile for the shop; the phone&apos;s
+                                personal apps and data stay untouched.
+                              </p>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 text-xs">
+                              <Badge tone={qrExpired ? 'red' : 'amber'} dot>
+                                {qrExpired ? 'QR expired' : `Expires ${formatDateTime(qrExpiresAt)}`}
+                              </Badge>
+                              <Badge tone="slate">One-time use</Badge>
+                              <Badge tone="blue">Work profile</Badge>
+                            </div>
+                            {tokenValue && (
+                              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                                  Or enter the code / open the link on the phone
+                                </p>
+                                <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                                  <Mono className="break-all text-[12px] text-slate-800">{tokenValue}</Mono>
+                                  <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    icon={Copy}
+                                    onClick={() => copyText('Enrollment code', tokenValue)}
+                                  >
+                                    {copied === 'Enrollment code' ? 'Copied' : 'Copy code'}
+                                  </Button>
+                                </div>
+                                {enrollmentLink && (
+                                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                                    <a
+                                      href={enrollmentLink}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="inline-flex max-w-full items-center gap-1 break-all text-xs font-semibold text-brand-700 hover:text-brand-800"
+                                    >
+                                      <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                      Open enrollment link on the phone
+                                    </a>
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      icon={Copy}
+                                      onClick={() => copyText('Enrollment link', enrollmentLink)}
+                                    >
+                                      {copied === 'Enrollment link' ? 'Copied' : 'Copy link'}
+                                    </Button>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                            {device.enrollmentTokenName && (
+                              <p className="break-all text-[11px] text-slate-400">
+                                Token: <Mono>{device.enrollmentTokenName}</Mono>
+                              </p>
+                            )}
+                            <p className="text-[12px] leading-relaxed text-slate-500">
+                              After Google finishes setting up the work profile, click{' '}
+                              <span className="font-semibold">Check enrollment</span>. The device stays "Enrollment
+                              pending" until Android Enterprise reports it.
+                            </p>
+                          </>
+                        ) : (
+                          <>
+                            <div>
+                              <p className="text-sm font-semibold text-slate-900">Scan this QR code during setup</p>
+                              <p className="mt-1 text-[13px] leading-relaxed text-slate-600">
+                                On the <span className="font-semibold">factory-reset</span> phone, tap the welcome screen
+                                six times to enter QR provisioning, connect to Wi-Fi, then scan this one-time code. The
+                                phone enrolls as a fully managed device owned by the shop.
+                              </p>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 text-xs">
+                              <Badge tone={qrExpired ? 'red' : 'amber'} dot>
+                                {qrExpired ? 'QR expired' : `Expires ${formatDateTime(qrExpiresAt)}`}
+                              </Badge>
+                              <Badge tone="slate">One-time use</Badge>
+                              <Badge tone="slate">Fully managed</Badge>
+                            </div>
+                            {device.enrollmentTokenName && (
+                              <p className="break-all text-[11px] text-slate-400">
+                                Token: <Mono>{device.enrollmentTokenName}</Mono>
+                              </p>
+                            )}
+                            <p className="text-[12px] leading-relaxed text-slate-500">
+                              After setup finishes, click <span className="font-semibold">Check enrollment</span>. The
+                              device stays "Enrollment pending" until Android Enterprise reports it.
+                            </p>
+                          </>
                         )}
-                        <p className="text-[12px] leading-relaxed text-slate-500">
-                          After setup finishes, click <span className="font-semibold">Check enrollment</span>. The
-                          device stays “Enrollment pending” until Android Enterprise reports it.
-                        </p>
                       </div>
                     </div>
                   ) : (
-                    <Alert tone={qrExpired ? 'warning' : 'neutral'} icon={QrCode} title={qrExpired ? 'Enrollment QR expired' : 'Not enrolled yet'}>
+                    <Alert
+                      tone={qrExpired ? 'warning' : 'neutral'}
+                      icon={QrCode}
+                      title={qrExpired ? 'Enrollment QR expired' : 'Not enrolled yet'}
+                    >
                       {qrExpired
-                        ? 'The previous one-time token has expired. Generate a new QR code and scan it on the factory-reset phone.'
-                        : 'Create a one-time enrollment QR code, then scan it on the factory-reset phone. After the phone finishes setup, check enrollment here.'}
+                        ? `The previous one-time token has expired. Generate a new QR code${
+                            enrollMode === 'WORK_PROFILE'
+                              ? ' and scan it in the Android Device Policy app - no factory reset needed'
+                              : ' and scan it on the factory-reset phone'
+                          }.`
+                        : enrollMode === 'WORK_PROFILE'
+                          ? 'Create a one-time enrollment QR code, then scan it inside the Android Device Policy app on the phone. No factory reset is needed. After the phone finishes setup, check enrollment here.'
+                          : 'Create a one-time enrollment QR code, then scan it on the factory-reset phone. After the phone finishes setup, check enrollment here.'}
                     </Alert>
                   )}
                 </div>

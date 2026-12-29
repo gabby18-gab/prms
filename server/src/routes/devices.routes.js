@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { requireAuth } from '../middleware/auth.js';
 import { idParam, parse } from '../lib/validation.js';
 import {
+  androidEnrollmentSchema,
   createDeviceSchema,
   deviceListQuerySchema,
   devicePolicySchema,
@@ -104,7 +105,8 @@ router.post('/:id/sync', async (req, res) => {
 });
 
 router.post('/:id/enrollment', async (req, res) => {
-  const result = await generateEnrollment(idParam(req), req);
+  const data = parse(androidEnrollmentSchema, req.body || {});
+  const result = await generateEnrollment(idParam(req), req, { mode: data.mode });
   res.status(result.enrolled ? 200 : 201).json(result);
 });
 

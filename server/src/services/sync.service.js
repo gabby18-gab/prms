@@ -195,6 +195,7 @@ function applyRemoteSnapshot(device, snapshot) {
   if (snapshot.enrollmentStatus === 'ENROLLED') {
     data.failureReason = null;
     data.enrollmentTokenName = null;
+    data.enrollmentTokenValue = null;
     data.enrollmentTokenExpiresAt = null;
     data.enrollmentQrData = null;
   }
@@ -312,7 +313,7 @@ export async function refreshDevice(deviceId, req, { auditAction = 'DEVICE_ENROL
     connectionStatus: snapshot.connectionStatus || updatedDevice.connectionStatus,
     message,
     policyUpdated,
-    device: { ...updatedDevice, enrollmentQrData: undefined },
+    device: { ...updatedDevice, enrollmentQrData: undefined, enrollmentTokenValue: undefined },
   };
 }
 
@@ -321,7 +322,7 @@ export async function refreshDevice(deviceId, req, { auditAction = 'DEVICE_ENROL
  * enrollment. For Android Enterprise it requests a one-time token + QR payload
  * from the Android Management API.
  */
-export async function generateEnrollment(deviceId, req) {
+export async function generateEnrollment(deviceId, req, { mode } = {}) {
   const device = await loadDeviceForSync(deviceId);
   if (device.archivedAt) throw new AppError(409, 'DEVICE_ARCHIVED', 'Retired devices cannot be enrolled.');
   const provider = getProviderForDevice(device);
@@ -348,6 +349,7 @@ export async function generateEnrollment(deviceId, req) {
         lastSyncAt: device.lastSyncAt || now,
         failureReason: null,
         enrollmentTokenName: null,
+        enrollmentTokenValue: null,
         enrollmentTokenExpiresAt: null,
         enrollmentQrData: null,
       },
@@ -366,7 +368,7 @@ export async function generateEnrollment(deviceId, req) {
       simulated: true,
       enrolled: true,
       message: 'DEMO ONLY: simulated enrollment completed in local data. No real phone was enrolled.',
-      device: { ...updated, enrollmentQrData: undefined },
+      device: { ...updated, enrollmentQrData: undefined, enrollmentTokenValue: undefined },
     };
   }
 
@@ -374,31 +376,44 @@ export async function generateEnrollment(deviceId, req) {
     throw new AppError(409, 'ALREADY_ENROLLED', 'This device is already enrolled with Android Enterprise.');
   }
 
+  // WORK_PROFILE (default): enroll an already-set-up phone from the Android Device
+  // Policy app — no factory reset. FULLY_MANAGED: classic company-owned enrollment
+  // from the first-boot wizard, which does require a factory reset.
+  const enrollmentMode = mode === 'FULLY_MANAGED' ? 'FULLY_MANAGED' : 'WORK_PROFILE';
+
   // If the device already has a policy published to Google, attach it to the
   // enrollment token so a freshly provisioned phone picks it up immediately.
   const token = await provider.createEnrollmentToken(device, config, {
     policyName: device.devicePolicy?.providerPolicyName || null,
+    enrollmentMode,
   });
   const updated = await prisma.device.update({
     where: { id: device.id },
     data: {
       enrollmentStatus: 'PENDING',
       enrollmentTokenName: token.tokenName,
+      enrollmentTokenValue: token.value || null,
       enrollmentTokenExpiresAt: token.expiresAt,
       enrollmentQrData: token.qrCode,
+      enrollmentMode,
       failureReason: null,
     },
   });
+
+  const enrollmentLink = token.value
+    ? `https://enterprise.google.com/android/enroll?et=${encodeURIComponent(token.value)}`
+    : null;
 
   await writeAudit({
     adminId: req?.admin?.id,
     action: 'DEVICE_ENROLLMENT_TOKEN_CREATED',
     entityType: 'device',
     entityId: device.id,
-    description: `Android Enterprise enrollment token created for ${device.deviceCode}.`,
+    description: `Android Enterprise enrollment token (${enrollmentMode === 'FULLY_MANAGED' ? 'fully managed' : 'work profile'}) created for ${device.deviceCode}.`,
     metadata: {
       deviceCode: device.deviceCode,
       provider: 'ANDROID_MANAGEMENT',
+      enrollmentMode,
       tokenName: token.tokenName,
       expiresAt: token.expiresAt,
     },
@@ -408,12 +423,17 @@ export async function generateEnrollment(deviceId, req) {
   return {
     simulated: false,
     enrolled: false,
+    enrollmentMode,
     tokenName: token.tokenName,
+    tokenValue: token.value || null,
+    enrollmentLink,
     qrCode: token.qrCode,
     expiresAt: token.expiresAt,
     message:
-      'One-time enrollment token created. On the factory-reset phone, tap the welcome screen six times (or use the QR provisioning flow) and scan this QR code. Then click "Check enrollment".',
-    device: { ...updated, enrollmentQrData: undefined },
+      enrollmentMode === 'FULLY_MANAGED'
+        ? 'One-time enrollment token created for a fully managed device. On the factory-reset phone, tap the welcome screen six times to open QR provisioning and scan this code. Then click "Check enrollment".'
+        : 'One-time work-profile enrollment created. No factory reset needed: on the phone, install "Android Device Policy" from Google Play, open it, and scan this QR code (or enter the code / open the enrollment link on the phone). Then click "Check enrollment".',
+    device: { ...updated, enrollmentQrData: undefined, enrollmentTokenValue: undefined },
   };
 }
 

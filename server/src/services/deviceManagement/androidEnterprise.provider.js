@@ -256,7 +256,7 @@ export class AndroidEnterpriseProvider extends DeviceManagementProvider {
     return { enterpriseName: data.name, displayName: data.enterpriseDisplayName || null };
   }
 
-  async createEnrollmentToken(device, config = {}, { policyName = null } = {}) {
+  async createEnrollmentToken(device, config = {}, { policyName = null, enrollmentMode = 'WORK_PROFILE' } = {}) {
     this.assertDeviceBelongs(device);
     const { sa, enterprise } = this.serviceAccountAndEnterprise(config);
     const body = {
@@ -265,9 +265,12 @@ export class AndroidEnterpriseProvider extends DeviceManagementProvider {
       // additionalData is echoed back by the API on the enrolled device, which lets
       // PRMS match the physical phone to this inventory record.
       additionalData: device.id,
-      // Fully managed (device owner) provisioning for shop-owned rental phones.
-      // Google's enum is PERSONAL_USAGE_DISALLOWED (not "DISALLOW_PERSONAL_USAGE").
-      allowPersonalUsage: 'PERSONAL_USAGE_DISALLOWED',
+      // WORK_PROFILE (default): personally-owned device with a work profile, enrolled from the
+      // Android Device Policy app on an already-set-up phone. No factory reset is required.
+      // FULLY_MANAGED: company-owned device enrolled from the first-boot wizard, which requires a
+      // factory reset. Google's enums are PERSONAL_USAGE_ALLOWED / PERSONAL_USAGE_DISALLOWED.
+      allowPersonalUsage:
+        enrollmentMode === 'FULLY_MANAGED' ? 'PERSONAL_USAGE_DISALLOWED' : 'PERSONAL_USAGE_ALLOWED',
     };
     if (policyName) body.policyName = policyName;
     const data = await this.apiRequest({

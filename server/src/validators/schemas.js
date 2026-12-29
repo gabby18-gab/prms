@@ -51,6 +51,16 @@ export const updateDeviceSchema = z
   })
   .refine((value) => Object.keys(value).length > 0, { message: 'Provide at least one field to update.' });
 
+// WORK_PROFILE (default) enrolls an already-set-up phone from the Android Device Policy
+// app without a factory reset. FULLY_MANAGED requires a factory reset and the first-boot wizard.
+export const androidEnrollmentSchema = z.object({
+  mode: z
+    .enum(['WORK_PROFILE', 'FULLY_MANAGED'], {
+      errorMap: () => ({ message: 'Enrollment mode must be WORK_PROFILE or FULLY_MANAGED.' }),
+    })
+    .optional(),
+});
+
 // ── Applications & policies ──────────────────────────────────
 const managedConfigurationSchema = emptyToNull(z.record(z.any()).nullable())
   .optional()

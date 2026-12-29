@@ -81,7 +81,7 @@ router.post('/sessions/revoke-others', async (req, res) => {
 function requestOrigin(req) {
   const forwarded = String(req.get('x-forwarded-proto') || '').split(',')[0].trim();
   const protocol = env.trustProxy > 0 && forwarded ? forwarded : req.protocol;
-  return `://`;
+  return `${protocol}://${req.get('host')}`;
 }
 
 router.put('/provider/active', async (req, res) => {

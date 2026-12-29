@@ -50,7 +50,10 @@ function detailShape(device, { includeQr = true } = {}) {
     device.enrollmentTokenExpiresAt &&
     new Date(device.enrollmentTokenExpiresAt).getTime() > Date.now();
   const base = serializeDevice(device, { includeQr: Boolean(qrValid) });
-  if (!qrValid) delete base.enrollmentQrData;
+  if (!qrValid) {
+    delete base.enrollmentQrData;
+    delete base.enrollmentTokenValue;
+  }
 
   const policy = device.devicePolicy
     ? {

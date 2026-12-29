@@ -19,12 +19,16 @@ does the on-device work. PRMS does not ship its own agent, does not need root, a
 install anything on the renter's phone beyond what Google's zero-touch/factory-reset
 enrollment does.
 
-- The phones are **company-owned** and enrolled as **fully managed devices** (device owner
-  mode). Fully managed devices are intended for devices used exclusively for work / rental,
-  not for personal use.
-- Enrollment happens during the phone's initial setup wizard by **scanning a QR code** that
-  PRMS obtains from Google. The phone must be **factory reset** first; enrollment wipes user
-  data.
+- Two enrollment modes are supported, chosen per device before generating the QR:
+  - **Work profile (default, no factory reset)** - Google's `PERSONAL_USAGE_ALLOWED` token.
+    On an already-set-up phone, install **Android Device Policy** from Google Play, open it
+    and scan the QR, open the enrollment link (`https://enterprise.google.com/android/enroll?et=...`),
+    or type the one-time code manually. Google creates a managed work profile for the shop;
+    the phone's personal apps and data stay untouched. Policy app rules apply to the work
+    profile. The phone needs Google Play services and a Google account.
+  - **Fully managed (factory reset)** - Google's `PERSONAL_USAGE_DISALLOWED` token, enrolled
+    as a company-owned device owner from the first-boot wizard. Full control of the whole
+    phone, but the phone must be **factory reset** first; enrollment wipes user data.
 - A policy is a set of app rules. PRMS currently manages:
   - per-app `installType`: `BLOCKED` or `AVAILABLE` (apps to block vs apps the renter may
     install from the managed Play Store);
@@ -105,9 +109,11 @@ it never contacts a phone and is not part of normal operation.)
       `http://localhost` is accepted by PRMS's validation — Google itself redirects the
       browser to it).
 - [ ] A Google account for the sign-up wizard that is eligible under section 2.
-- [ ] Rental phones: Google-certified, Android 6.0+ (newer is better; QR provisioning is
-      supported from Android 7.0 for fully managed devices), **factory reset**, with no
-      existing Google accounts or other device-owner management.
+- [ ] Rental phones: Google-certified, Android 6.0+ (newer is better) with Google Play
+      services and the Google Play Store. Work profile enrollment (default) works on an
+      already-set-up phone with a Google account and needs no factory reset. Fully managed
+      enrollment is optional, requires Android 7.0+ and a **factory reset**, and works best
+      with no existing Google accounts or other device-owner management.
 - [ ] A `PROVIDER_ENCRYPTION_KEY` set in `server/.env` before saving any credentials.
 
 ### Step-by-step in PRMS
@@ -134,12 +140,19 @@ it never contacts a phone and is not part of normal operation.)
    there is nothing else to switch. The **Verify connection** badge turns green once the
    service-account key and enterprise are both valid.
 6. Register each real phone while Android Enterprise is the active provider (Devices →
-   Register device), open its detail page, and click **Generate enrollment QR**. The QR is
-   valid for **1 hour** and is one-time use. The page also shows the token expiry.
-7. Factory reset the phone, tap the welcome screen's six times in the same spot to start
-   QR provisioning (on many devices: tap the same point on the welcome screen repeatedly),
-   connect to Wi-Fi, then scan the QR code. Google's Android Device Policy provisions the
-   device as fully managed and applies the assigned policy (if any).
+   Register device) and open its detail page. Pick the **enrollment method for the next QR
+   code**: **Work profile - no factory reset** (default) or **Fully managed - factory
+   reset**. Click **Create enrollment QR**. The QR, manual code and enrollment link are
+   valid for **1 hour** and are one-time use. The page shows the token expiry and method.
+7. Enroll the phone:
+   - **Work profile (default):** on the already-set-up phone signed in with a Google
+     account, install **Android Device Policy** from Google Play, open it, and scan the QR
+     code. Alternatively open the enrollment link shown in PRMS on the phone, or type the
+     code manually. Follow Google's prompts; it creates the shop work profile without
+     deleting personal data. The phone needs Wi-Fi or mobile data.
+   - **Fully managed:** factory reset the phone, tap the welcome screen six times in the
+     same spot to start QR provisioning, connect to Wi-Fi, then scan the QR code. Google's
+     Android Device Policy provisions the device as fully managed and wipes previous data.
 8. Back in PRMS click **Check enrollment**. PRMS looks up the remote device by the
    `additionalData` marker (our device ID), enrollment token name or serial number. When it
    matches, the device shows **Enrolled** and its real state/last report time.
@@ -156,7 +169,7 @@ it never contacts a phone and is not part of normal operation.)
 | Device policy `appliedVersion` | Remote device `appliedPolicyVersion` when `appliedPolicyName` matches |
 | Enrollment / online status | Remote device `state`, `lastStatusReportTime`, `lastPolicySyncTime` |
 | `ONLINE` | Enrolled, in an active state, and seen within `ONLINE_THRESHOLD_MINUTES` (default 15) |
-| Enrollment token | `enterprise/enrollmentTokens` (`duration: 3600s`, `oneTimeOnly: true`, `additionalData: device.id`, `allowPersonalUsage: PERSONAL_USAGE_DISALLOWED` so it is a fully managed company-owned device) |
+| Enrollment token | `enterprise/enrollmentTokens` (`duration: 3600s`, `oneTimeOnly: true`, `additionalData: device.id`, `allowPersonalUsage: PERSONAL_USAGE_ALLOWED` for work profile (default) or `PERSONAL_USAGE_DISALLOWED` for fully managed; stored on the device as `enrollmentMode`) |
 | ALLOWED app | `applications[].installType = AVAILABLE` |
 | BLOCKED app | `applications[].installType = BLOCKED` |
 | Strict allowlist on | `playStoreMode = WHITELIST`, `advancedSecurityOverrides.untrustedAppsPolicy = DISALLOW_INSTALL` |
@@ -199,7 +212,9 @@ phone while configuring the rental, or extend the provider to use `FORCE_INSTALL
 | Google sign-up says the account is already managed or not eligible | Use a Google account not already bound to an Android Enterprise, or bind the existing enterprise name manually. See section 2. |
 | "Complete sign-up" returns 409 `SIGNUP_NOT_STARTED` | The pending sign-up was lost (e.g. server restarted after a database reset, or credentials were changed). Start the sign-up flow again. |
 | QR code expires before use | Tokens last 1 hour and are single-use. Generate a new QR code on the device page. |
-| Phone does not pick up the QR | Phone was not factory reset, is not Google-certified, has an existing account/device owner, or the QR was scanned with a normal camera app instead of the setup wizard's QR provisioner. |
+| QR opens "site can't be reached" or a web page on the phone | The QR was scanned with the normal camera/Chrome instead of the enrollment flow. For **work profile**, install **Android Device Policy** from Google Play and scan the QR from inside that app, or open the enrollment link / type the code in the app. For **fully managed**, the phone must be factory reset and scanned from the first-boot wizard. |
+| Work profile app cannot reach Google Play / Play Store missing | Work profile enrollment needs Google Play services and the Play Store on the phone (signed in with a Google account). Update Play services, sign in, and install Android Device Policy. |
+| Work profile policy does not control personal apps | Expected: work-profile policies apply to the managed work profile only. Choose **Fully managed - factory reset** if you need whole-device control. |
 | Device stays **Pending** after sync | The phone is offline or has not checked in yet. Bring it online on Wi-Fi, tap **Refresh status** / sync again. A newly created policy version also takes a little time to reach the device. |
 | Policy shows **Failed** with a Google error | Read the message on the device page/activity log. Common causes: quota exceeded (429), invalid app package or managed-configuration value (400), device removed from the enterprise (404). |
 | App is allowed but cannot be installed | The app must be available in managed Google Play for the enterprise's country/account. System/OEM apps behave differently; blocking system packages can be rejected or ignored by Android. |
@@ -208,8 +223,9 @@ phone while configuring the rental, or extend the provider to use `FORCE_INSTALL
 
 ## 6. Privacy and acceptable use
 
-PRMS and this provider integration are limited to application policy on fully managed,
-company-owned rental phones. The policies PRMS creates do not request location, do not read
+PRMS and this provider integration are limited to application policy on rental phones,
+enrolled either as a managed work profile (default, no factory reset) or as a fully managed
+company-owned device. The policies PRMS creates do not request location, do not read
 messages or accounts, do not capture screens or keystrokes, and do not grant camera or
 microphone access to the shop. Do not extend the project to do those things. Tell renters
 what is enforced (a short written notice is recommended), keep their personal accounts off

@@ -78,8 +78,8 @@ server's `422` responses.
 | Step | What PRMS does | What Google / the phone does |
 | --- | --- | --- |
 | Register device | Creates a real inventory record with `managementProvider = ANDROID_MANAGEMENT`, `NOT_ENROLLED`. | — |
-| Create enrollment QR | Calls `enterprise/enrollmentTokens` with `duration: 3600s`, `oneTimeOnly: true`, `additionalData: device.id`, `allowPersonalUsage: PERSONAL_USAGE_DISALLOWED`. Stores the QR payload + expiry; device becomes `PENDING`. | Returns a one-time QR payload valid for 1 hour. |
-| Enroll phone | **Check enrollment** (or refresh) matches the remote device by stored device name, token `additionalData`, token name or serial and stores its real state/timestamps. | Factory-reset Android phone scans the QR in the setup wizard; Android Device Policy provisions it as fully managed (`ACTIVE`). |
+| Create enrollment QR | Calls `enterprise/enrollmentTokens` with `duration: 3600s`, `oneTimeOnly: true`, `additionalData: device.id` and an `allowPersonalUsage` chosen by the requested mode: **work profile** (default; no factory reset) sends `PERSONAL_USAGE_ALLOWED`, **fully managed** sends `PERSONAL_USAGE_DISALLOWED`. Stores the QR payload, manual code + expiry and the chosen `enrollmentMode`; device becomes `PENDING`. | Returns a one-time QR payload, manual token value and expiry valid for 1 hour. |
+| Enroll phone | **Check enrollment** (or refresh) matches the remote device by stored device name, token `additionalData`, token name or serial and stores its real state/timestamps. | Work profile (default): install **Android Device Policy** from Google Play on an already-set-up phone, open it and scan the QR, open the enrollment link, or type the code - no factory reset. Fully managed: factory-reset phone scans the QR in the setup wizard. Android Device Policy provisions the phone (`ACTIVE`). |
 | Assign / sync policy | Publishes the policy (`PATCH policies/{id}`) — `applications[].installType` (`BLOCKED` / `AVAILABLE`), `playStoreMode` (`WHITELIST` / `BLACKLIST`), `advancedSecurityOverrides.untrustedAppsPolicy` (`DISALLOW_INSTALL` / `ALLOW_INSTALL_DEVICE_WIDE`), optional `managedConfiguration` — then assigns it to the device (`PATCH device policyName`). | Returns the new policy `version`; the device fetches and applies the policy. |
 | Confirm | Reads the device back. Marks the policy `SYNCED` only when `appliedPolicyName` matches and `appliedPolicyVersion` ≥ the published version in `ACTIVE`/`PROVISIONING`; otherwise `PENDING`. | Device reports `lastPolicySyncTime` / `lastStatusReportTime` when it checks in. |
 | Live status | **Refresh status** reads the device; `ONLINE` only when enrolled, active, and seen within `ONLINE_THRESHOLD_MINUTES` (default 15). A `PENDING` policy whose published version the phone has now applied is promoted to `SYNCED`. | Reports its status and applied policy version. |
@@ -111,8 +111,10 @@ Real-device control is **not** automatic and cannot be bypassed by this project.
 3. A **customer-managed Android Enterprise** created through Google's sign-up flow from
    **Settings → Device provider → Start Google sign-up** (a Google account not already bound
    to an enterprise).
-4. Google-certified, **factory-reset Android phones** that will be enrolled as fully managed
-   devices.
+4. Google-certified Android phones. By default PRMS enrolls a **work profile** from the
+   Android Device Policy app on an already-set-up phone (no factory reset; the phone needs
+   Google Play services and a Google account). **Fully managed** enrollment is still available
+   per device when a factory reset is acceptable.
 5. Google's **eligibility and quota approval** for your use case. Read Google's current
    **Permissible Usage** policy and quotas before relying on production access: the Android
    Management API is aimed at commercial EMM/Device Trust/OEM solutions and organisations
@@ -230,9 +232,12 @@ npm start          # Express serves the API and the built SPA from client/dist
    paste the `enterpriseToken` (or the whole redirect URL) into **Complete binding**. The
    page auto-fills the token when Google redirects to `/settings?enterpriseToken=…`.
 4. Click **Verify connection** — the badge turns **Configured**.
-5. Register a phone, open it, click **Create enrollment QR**, factory-reset the phone, and
-   scan the QR in the Android setup wizard. Click **Check enrollment**, then assign a policy
-   and **Sync now**.
+5. Register a phone and open it. Leave the method on **Work profile - no factory reset**
+   (default), click **Create enrollment QR**, then on the already-set-up phone install
+   **Android Device Policy** from Google Play, open the app and scan the QR - or open the
+   enrollment link / type the code shown on the page. Click **Check enrollment**, then assign
+   a policy and **Sync now**. Choose **Fully managed - factory reset** instead only when you
+   want whole-device control and can reset the phone.
 
 ## Docker Compose
 
@@ -345,7 +350,7 @@ Verified in this workspace (Windows, Node 26, PostgreSQL 17, `ENABLE_DEMO_MODE` 
 
 | Suite | Result | What it covers |
 | --- | --- | --- |
-| `npm test` in `server/` (`api.test.js`, `providers.test.js`, `real-flow.test.js`) | **35 / 35 pass** | Auth, cookies, origin checks, rate limiting, device CRUD, catalog, policy CRUD/assignment, honest `NOT_CONFIGURED` states when Google is absent, update cascade, groups, rentals, retirement, audit logs, settings, provider validation, Android provider unit behaviour — **plus a full real-mode flow against a local mock of Google's Android Management API**: service-account save, sign-up URL, enterprise binding, verification, enrollment token/QR (`PERSONAL_USAGE_DISALLOWED`), phone matching, policy publish (`WHITELIST`/`BLACKLIST`, blocked/allowed apps, managed config), `PENDING` → `SYNCED` confirmation via sync and via status refresh, policy version bumps, Google errors → `FAILED` with last confirmed version kept, recovery, and no simulated rows. |
+| `npm test` in `server/` (`api.test.js`, `providers.test.js`, `real-flow.test.js`) | **36 / 36 pass** | Auth, cookies, origin checks, rate limiting, device CRUD, catalog, policy CRUD/assignment, honest `NOT_CONFIGURED` states when Google is absent, update cascade, groups, rentals, retirement, audit logs, settings, provider validation, Android provider unit behaviour - **plus a full real-mode flow against a local mock of Google's Android Management API**: service-account save, sign-up URL, enterprise binding, verification, work-profile enrollment token/QR (`PERSONAL_USAGE_ALLOWED`, no factory reset), manual code + enrollment link, one-time token secrets hidden after expiry, opt-in fully managed enrollment (`PERSONAL_USAGE_DISALLOWED`), phone matching, policy publish (`WHITELIST`/`BLACKLIST`, blocked/allowed apps, managed config), `PENDING` → `SYNCED` confirmation via sync and via status refresh, policy version bumps, Google errors → `FAILED` with last confirmed version kept, recovery, and no simulated rows. |
 | `node scripts/smoke-e2e.mjs` against a disposable seeded database | **36 / 36 steps pass** | HTTP flow over a real running server in real mode: SPA + headers, auth, register → assign → honest `NOT_CONFIGURED` sync → enrollment 503 → groups → policy versioning → rental lifecycle → retire rules → settings → provider errors and `DEMO_MODE_DISABLED` → logout. |
 | Headless Chrome UI walkthrough (Playwright driving real Chrome against the built SPA) | **10 / 10 real-mode checks pass**, 0 page errors, only expected 401 pre-login and 503 unconfigured-enrollment responses | Login has no demo hint; fresh dashboard (0 devices, setup-required notice, no demo stat); empty devices page without DEMO filter; register device → Android Enterprise toast; device detail → honest "not configured" enrollment error; assign policy → `Not configured`, never Applied; starter policies listed; Settings → Device provider offers only Android Enterprise with Google setup steps; no demo wording. |
 | `npm run test` in `client/` | **8 / 8 pass** | Pure client helpers (overdue logic, date input formatting, package validation, labels). |

@@ -27,6 +27,16 @@ enum EnrollmentStatus {
   FAILED
 }
 
+/// How a device is provisioned.
+/// WORK_PROFILE: personally-owned device with a work profile, enrolled from the
+/// Android Device Policy app without a factory reset (allowPersonalUsage=PERSONAL_USAGE_ALLOWED).
+/// FULLY_MANAGED: company-owned device, enrolled from the first-boot wizard after a factory reset
+/// (allowPersonalUsage=PERSONAL_USAGE_DISALLOWED).
+enum EnrollmentMode {
+  WORK_PROFILE
+  FULLY_MANAGED
+}
+
 enum ConnectionStatus {
   ONLINE
   OFFLINE
@@ -116,8 +126,10 @@ model Device {
   lastSyncAt            DateTime?
   lastStatusReportAt    DateTime?
   enrollmentTokenName   String?             @db.VarChar(255)
+  enrollmentTokenValue  String?             @db.VarChar(1024)
   enrollmentTokenExpiresAt DateTime?
   enrollmentQrData      String?             @db.Text
+  enrollmentMode        EnrollmentMode?
   failureReason         String?             @db.Text
   archivedAt            DateTime?
   createdAt             DateTime            @default(now())
