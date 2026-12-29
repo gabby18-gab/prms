@@ -256,9 +256,39 @@ export class AndroidEnterpriseProvider extends DeviceManagementProvider {
     return { enterpriseName: data.name, displayName: data.enterpriseDisplayName || null };
   }
 
+  /**
+   * Google applies `enterprises/{id}/policies/default` to any enrollment token that does
+   * not name a policy. A newly created enterprise starts with NO policies at all, so a
+   * token without policyName makes the phone fail enrollment ("Couldn't set up your work
+   * profile"). Make sure the default policy exists before handing out any token.
+   */
+  async ensureDefaultPolicy(config = {}) {
+    const { sa, enterprise } = this.serviceAccountAndEnterprise(config);
+    const policyName = `${enterprise}/policies/default`;
+    try {
+      await this.apiRequest({ path: policyName, serviceAccount: sa });
+      return policyName;
+    } catch (error) {
+      if (error?.providerStatus !== 404) throw error;
+    }
+    await this.apiRequest({
+      method: 'PATCH',
+      path: policyName,
+      body: {
+        applications: [],
+        playStoreMode: 'BLACKLIST',
+      },
+      serviceAccount: sa,
+    });
+    return policyName;
+  }
+
   async createEnrollmentToken(device, config = {}, { policyName = null, enrollmentMode = 'WORK_PROFILE' } = {}) {
     this.assertDeviceBelongs(device);
     const { sa, enterprise } = this.serviceAccountAndEnterprise(config);
+    // Never create a token without a policy: on a fresh enterprise the implicit
+    // "default" policy does not exist and Google rejects the phone's enrollment.
+    if (!policyName) policyName = await this.ensureDefaultPolicy(config);
     const body = {
       duration: '3600s',
       // Work-profile enrollment is often retried after a first failed attempt on the

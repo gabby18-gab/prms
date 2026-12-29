@@ -178,8 +178,13 @@ async function handleMockRequest(req, res) {
     return sendJson(res, 200, { devices: [...mock.devices.values()] });
   }
 
-  // PATCH /v1/enterprises/LC00MOCK1/policies/:id
+  // GET / PATCH /v1/enterprises/LC00MOCK1/policies/:id
   const policyMatch = new RegExp(`^/v1/${ENTERPRISE}/policies/([A-Za-z0-9_-]+)$`).exec(pathname);
+  if (req.method === 'GET' && policyMatch) {
+    const existing = mock.policies.get(`${ENTERPRISE}/policies/${policyMatch[1]}`);
+    if (!existing) return sendJson(res, 404, { error: { code: 404, status: 'NOT_FOUND', message: 'Policy not found.' } });
+    return sendJson(res, 200, existing);
+  }
   if (req.method === 'PATCH' && policyMatch) {
     const id = policyMatch[1];
     const policyName = `${ENTERPRISE}/policies/${id}`;
@@ -194,8 +199,8 @@ async function handleMockRequest(req, res) {
     const unchanged =
       existing && JSON.stringify({ ...existing, version: undefined }) === JSON.stringify({ ...next, version: undefined });
     if (unchanged) return sendJson(res, 200, existing);
-    mock.policyVersionCounter += 1;
-    const policy = { ...next, version: String(mock.policyVersionCounter) };
+    // Google versions each policy independently: the first version of any new policy is 1.
+    const policy = { ...next, version: existing ? String(Number(existing.version || 0) + 1) : '1' };
     mock.policies.set(policyName, policy);
     return sendJson(res, 200, policy);
   }
@@ -372,7 +377,9 @@ test('registers a real device, creates an enrollment QR token, and matches the e
   // Work-profile tokens can be retried for their full hour after a failed attempt.
   assert.equal(mock.lastEnrollmentTokenBody.oneTimeOnly, false);
   assert.equal(mock.lastEnrollmentTokenBody.additionalData, state.device.id);
-  assert.equal(mock.lastEnrollmentTokenBody.policyName, undefined);
+  // A fresh enterprise has no policies/default, so the token must name a real policy.
+  assert.equal(mock.lastEnrollmentTokenBody.policyName, `${ENTERPRISE}/policies/default`);
+  assert.ok(mock.policies.has(`${ENTERPRISE}/policies/default`));
   const tokenCall = mock.requests.find((r) => r.path === `/v1/${ENTERPRISE}/enrollmentTokens`);
   assert.ok(tokenCall);
 
