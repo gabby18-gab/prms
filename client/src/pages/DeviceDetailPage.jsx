@@ -471,6 +471,10 @@ export default function DeviceDetailPage() {
     qr?.enrollmentLink ||
     (tokenValue ? `https://enterprise.google.com/android/enroll?et=${encodeURIComponent(tokenValue)}` : null);
   const isWorkProfile = activeMode === 'WORK_PROFILE';
+  // A work-profile token is scanned with the phone's normal camera/QR scanner:
+  // the QR must be the enrollment link (the raw Google provisioning bundle is
+  // only understood by the setup wizard and shows "can't be reached" in a camera app).
+  const qrImageValue = isWorkProfile && enrollmentLink ? enrollmentLink : qrPayload;
 
   return (
     <div>
@@ -695,7 +699,7 @@ export default function DeviceDetailPage() {
                             value: 'WORK_PROFILE',
                             title: 'Work profile - no factory reset',
                             description:
-                              'Use on a phone that is already set up. Install Android Device Policy from Google Play, scan the QR, and the shop gets a managed work profile while personal data stays untouched.',
+                              'Use on a phone that is already set up. Scan the QR with the phone camera to open Google\u2019s work-profile setup; personal data stays untouched.',
                           },
                           {
                             value: 'FULLY_MANAGED',
@@ -749,7 +753,7 @@ export default function DeviceDetailPage() {
                     <div className="grid gap-5 sm:grid-cols-[auto_1fr]">
                       <div className="mx-auto w-fit rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                         <QRCodeSVG
-                          value={qrPayload}
+                          value={qrImageValue}
                           size={208}
                           level="M"
                           marginSize={0}
@@ -761,13 +765,14 @@ export default function DeviceDetailPage() {
                           <>
                             <div>
                               <p className="text-sm font-semibold text-slate-900">
-                                Scan this QR code in the Android Device Policy app
+                                Scan this QR code with the phone camera
                               </p>
                               <p className="mt-1 text-[13px] leading-relaxed text-slate-600">
-                                <span className="font-semibold">No factory reset is needed.</span> On the phone, install{' '}
-                                <span className="font-semibold">Android Device Policy</span> from Google Play, open it,
-                                and scan this one-time code. Google creates a work profile for the shop; the phone&apos;s
-                                personal apps and data stay untouched.
+                                <span className="font-semibold">No factory reset is needed.</span> Scan this code with the
+                                phone&apos;s camera (or Google Lens) and open the link. Google Play /{' '}
+                                <span className="font-semibold">Android Device Policy</span> walks you through creating a
+                                shop work profile; the phone&apos;s personal apps and data stay untouched. You can also
+                                open the link or type the code in the Android Device Policy app.
                               </p>
                             </div>
                             <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -866,11 +871,11 @@ export default function DeviceDetailPage() {
                       {qrExpired
                         ? `The previous one-time token has expired. Generate a new QR code${
                             enrollMode === 'WORK_PROFILE'
-                              ? ' and scan it in the Android Device Policy app - no factory reset needed'
+                              ? ' and scan it with the phone camera - no factory reset needed'
                               : ' and scan it on the factory-reset phone'
                           }.`
                         : enrollMode === 'WORK_PROFILE'
-                          ? 'Create a one-time enrollment QR code, then scan it inside the Android Device Policy app on the phone. No factory reset is needed. After the phone finishes setup, check enrollment here.'
+                          ? 'Create a one-time enrollment QR code, then scan it with the phone camera to open Google\u2019s work-profile setup. No factory reset is needed. After the phone finishes setup, check enrollment here.'
                           : 'Create a one-time enrollment QR code, then scan it on the factory-reset phone. After the phone finishes setup, check enrollment here.'}
                     </Alert>
                   )}

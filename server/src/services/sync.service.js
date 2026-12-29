@@ -432,7 +432,7 @@ export async function generateEnrollment(deviceId, req, { mode } = {}) {
     message:
       enrollmentMode === 'FULLY_MANAGED'
         ? 'One-time enrollment token created for a fully managed device. On the factory-reset phone, tap the welcome screen six times to open QR provisioning and scan this code. Then click "Check enrollment".'
-        : 'One-time work-profile enrollment created. No factory reset needed: on the phone, install "Android Device Policy" from Google Play, open it, and scan this QR code (or enter the code / open the enrollment link on the phone). Then click "Check enrollment".',
+        : 'One-time work-profile enrollment created. No factory reset needed: scan the QR code with the phone camera (or open the enrollment link / enter the code on the phone) and follow Google Play / Android Device Policy setup. Then click "Check enrollment".',
     device: { ...updated, enrollmentQrData: undefined, enrollmentTokenValue: undefined },
   };
 }

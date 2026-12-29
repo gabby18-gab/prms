@@ -79,7 +79,7 @@ server's `422` responses.
 | --- | --- | --- |
 | Register device | Creates a real inventory record with `managementProvider = ANDROID_MANAGEMENT`, `NOT_ENROLLED`. | — |
 | Create enrollment QR | Calls `enterprise/enrollmentTokens` with `duration: 3600s`, `oneTimeOnly: true`, `additionalData: device.id` and an `allowPersonalUsage` chosen by the requested mode: **work profile** (default; no factory reset) sends `PERSONAL_USAGE_ALLOWED`, **fully managed** sends `PERSONAL_USAGE_DISALLOWED`. Stores the QR payload, manual code + expiry and the chosen `enrollmentMode`; device becomes `PENDING`. | Returns a one-time QR payload, manual token value and expiry valid for 1 hour. |
-| Enroll phone | **Check enrollment** (or refresh) matches the remote device by stored device name, token `additionalData`, token name or serial and stores its real state/timestamps. | Work profile (default): install **Android Device Policy** from Google Play on an already-set-up phone, open it and scan the QR, open the enrollment link, or type the code - no factory reset. Fully managed: factory-reset phone scans the QR in the setup wizard. Android Device Policy provisions the phone (`ACTIVE`). |
+| Enroll phone | **Check enrollment** (or refresh) matches the remote device by stored device name, token `additionalData`, token name or serial and stores its real state/timestamps. | Work profile (default): the QR encodes the enrollment link, so the phone's normal camera opens Google Play / Android Device Policy on an already-set-up phone; the link or manual code work too. No factory reset. Fully managed: factory-reset phone scans the raw provisioning QR in the setup wizard. |
 | Assign / sync policy | Publishes the policy (`PATCH policies/{id}`) — `applications[].installType` (`BLOCKED` / `AVAILABLE`), `playStoreMode` (`WHITELIST` / `BLACKLIST`), `advancedSecurityOverrides.untrustedAppsPolicy` (`DISALLOW_INSTALL` / `ALLOW_INSTALL_DEVICE_WIDE`), optional `managedConfiguration` — then assigns it to the device (`PATCH device policyName`). | Returns the new policy `version`; the device fetches and applies the policy. |
 | Confirm | Reads the device back. Marks the policy `SYNCED` only when `appliedPolicyName` matches and `appliedPolicyVersion` ≥ the published version in `ACTIVE`/`PROVISIONING`; otherwise `PENDING`. | Device reports `lastPolicySyncTime` / `lastStatusReportTime` when it checks in. |
 | Live status | **Refresh status** reads the device; `ONLINE` only when enrolled, active, and seen within `ONLINE_THRESHOLD_MINUTES` (default 15). A `PENDING` policy whose published version the phone has now applied is promoted to `SYNCED`. | Reports its status and applied policy version. |
@@ -233,10 +233,10 @@ npm start          # Express serves the API and the built SPA from client/dist
    page auto-fills the token when Google redirects to `/settings?enterpriseToken=…`.
 4. Click **Verify connection** — the badge turns **Configured**.
 5. Register a phone and open it. Leave the method on **Work profile - no factory reset**
-   (default), click **Create enrollment QR**, then on the already-set-up phone install
-   **Android Device Policy** from Google Play, open the app and scan the QR - or open the
-   enrollment link / type the code shown on the page. Click **Check enrollment**, then assign
-   a policy and **Sync now**. Choose **Fully managed - factory reset** instead only when you
+   (default), click **Create enrollment QR**, then scan the QR with the already-set-up
+   phone's camera and open the link - Google Play installs/opens **Android Device Policy**
+   and guides the work-profile setup. The enrollment link and manual code on the page work
+   too. Click **Check enrollment**, then assign a policy and **Sync now**. Choose **Fully managed - factory reset** instead only when you
    want whole-device control and can reset the phone.
 
 ## Docker Compose
