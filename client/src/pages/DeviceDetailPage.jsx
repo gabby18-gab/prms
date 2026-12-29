@@ -726,8 +726,9 @@ export default function DeviceDetailPage() {
                                 2
                               </span>
                               <span>
-                                Follow the prompts to add the <span className="font-semibold">work profile</span>. No
-                                factory reset; personal apps and data stay private.
+                                Follow the prompts and sign in with the phone&apos;s{' '}
+                                <span className="font-semibold">Gmail</span> if asked. No factory reset; personal apps
+                                and data stay private.
                               </span>
                             </li>
                             <li className="flex gap-3 text-sm leading-relaxed text-slate-700">
@@ -790,34 +791,23 @@ export default function DeviceDetailPage() {
                                   </Button>
                                 </div>
                               )}
-                              {qrPayload && (
-                                <>
-                                  <p>
-                                    <span className="font-semibold text-slate-800">
-                                      Or scan inside Android Device Policy:
-                                    </span>{' '}
-                                    install/open <span className="font-semibold">Android Device Policy</span> from
-                                    Google Play, choose <span className="font-semibold">Scan QR code</span> (or enter
-                                    the code above), and scan this QR.
-                                  </p>
-                                  <div className="mx-auto w-fit rounded-xl border border-slate-200 bg-white p-2">
-                                    <QRCodeSVG
-                                      value={qrPayload}
-                                      size={132}
-                                      level="M"
-                                      marginSize={0}
-                                      title={`Android Device Policy in-app enrollment QR for ${device.deviceCode}`}
-                                    />
-                                  </div>
-                                </>
-                              )}
+                              <p>
+                                <span className="font-semibold text-slate-800">Or enter the code by hand:</span> on the
+                                phone open <span className="font-semibold">Android Device Policy</span> (install it from
+                                Google Play) or{' '}
+                                <span className="font-semibold">
+                                  Settings → Google → Set up &amp; restore → Set up your work profile
+                                </span>
+                                , choose <span className="font-semibold">Enter code</span>, and type the code shown
+                                above.
+                              </p>
                               <p>
                                 <span className="font-semibold text-slate-800">Still failing?</span> On the phone remove
                                 any old <span className="font-semibold">Work profile</span> (Settings → Accounts /
                                 Users), turn off app cloner / dual apps, uninstall Android Device Policy, update Google
                                 Play services, restart the phone, reinstall Android Device Policy, then click{' '}
-                                <span className="font-semibold">Generate new QR</span> here and try again within the
-                                hour.
+                                <span className="font-semibold">Generate new QR</span> here and try again while the code
+                                is still valid.
                               </p>
                               <p>Work-profile codes can be retried until they expire.</p>
                               {device.enrollmentTokenName && (

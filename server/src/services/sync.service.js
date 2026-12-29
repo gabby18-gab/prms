@@ -432,7 +432,7 @@ export async function generateEnrollment(deviceId, req, { mode } = {}) {
     message:
       enrollmentMode === 'FULLY_MANAGED'
         ? 'One-time enrollment token created for a fully managed device. On the factory-reset phone, tap the welcome screen six times to open QR provisioning and scan this code. Then click "Check enrollment".'
-        : 'Work-profile QR created (valid for 1 hour and can be retried). Scan it with the phone camera - no factory reset needed - and follow the prompts. Then click "Check enrollment".',
+        : 'Work-profile QR created (valid for 24 hours and can be retried). Scan it with the phone camera - no factory reset needed - and follow the prompts. Then click "Check enrollment".',
     device: { ...updated, enrollmentQrData: undefined, enrollmentTokenValue: undefined },
   };
 }

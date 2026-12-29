@@ -290,7 +290,10 @@ export class AndroidEnterpriseProvider extends DeviceManagementProvider {
     // "default" policy does not exist and Google rejects the phone's enrollment.
     if (!policyName) policyName = await this.ensureDefaultPolicy(config);
     const body = {
-      duration: '3600s',
+      // Work-profile codes stay valid for 24 hours so an expired code is not one more
+      // obstacle during work-profile troubleshooting. Fully-managed first-boot codes
+      // remain short-lived and single-use.
+      duration: enrollmentMode === 'FULLY_MANAGED' ? '3600s' : '86400s',
       // Work-profile enrollment is often retried after a first failed attempt on the
       // phone. A single-use token would be consumed by that failed attempt and every
       // retry would fail with the same generic Google error, so work-profile tokens

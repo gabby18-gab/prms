@@ -23,9 +23,10 @@ enrollment does.
   - **Work profile (default, no factory reset)** - Google's `PERSONAL_USAGE_ALLOWED` token.
     The PRMS page shows a QR code that encodes Google's enrollment link
     (`https://enterprise.google.com/android/enroll?et=...`), so the phone's normal camera/QR
-    scanner can open it directly. The page also shows that link, the manual code, and a
-    secondary QR of Google's raw provisioning payload for scanning inside the Android Device
-    Policy app if the link flow fails. In Google Play / **Android Device Policy** (installed automatically or from
+    scanner can open it directly. That is the only QR on the page; the manual code and
+    enrollment link are shown for typing into **Android Device Policy** or **Settings → Google
+    → Set up & restore → Set up your work profile** (Google's `qrCode` payload remains stored
+    on the device record/API for other tools). In Google Play / **Android Device Policy** (installed automatically or from
     the Play Store), the user follows the prompts. Google creates a managed work profile for
     the shop; the phone's personal apps and data stay untouched. Policy app rules apply to the
     work profile. The phone needs Google Play services and a Google account.
@@ -72,12 +73,16 @@ promising real-device control to a shop, check all of the following with Google:
    depends on Google's current rules. A single Google account can normally only manage a
    limited number of enterprises, and Google limits how many enterprise sign-ups an account
    or project can create. Treat sign-up access as something to verify, not a given.
-4. **Production use / scale and quotas** — Google can apply review, quota, suspension and
-   revocation rules at any time. The default quotas are on the order of **500 devices**
-   for an approved project (higher limits require a business justification to Google) and
-   roughly **1,000 queries per 100 seconds per project** plus per-resource limits (about
-   **60 queries per minute**). Request an increase through Google before a large rollout.
-   See Google's "Quotas" page for the current numbers.
+4. **Device quota must be requested before the first phone enrolls** - Google requires a
+   separate initial device quota request; a new project has no approved device quota until
+   Google grants it, and any enrollment attempt fails on the phone with a generic
+   "Couldn't set up your work profile" error. Submit the Android Enterprise response form
+   (https://goo.gle/android-enterprise-response) with your project ID, enterprise ID, the
+   number of devices (initial requests are for up to **500 devices**) and an honest business
+   justification. Google can apply review, quota, suspension and revocation rules at any
+   time; query limits are roughly **1,000 queries per 100 seconds per project** plus
+   per-resource limits (about **60 queries per minute**). PRMS cannot bypass or grant this
+   quota.
 5. **EMM-specific features are a separate approval** — if you later want features that
    belong to the **Android Enterprise EMM program** (for example Google Play EMM APIs
    such as private app publishing, managed Play iframe integration, zero-touch reseller
@@ -145,9 +150,9 @@ it never contacts a phone and is not part of normal operation.)
 6. Register each real phone while Android Enterprise is the active provider (Devices →
    Register device) and open its detail page. The default is **Work profile - no factory
    reset**; the alternative **Fully managed - factory reset** is under **Change enrollment
-   method**. Click **Create enrollment QR**. The QR, manual code and enrollment link are
-   valid for **1 hour**. Work-profile codes can be retried until they expire; fully-managed
-   codes are single-use. The page shows the token expiry and method.
+   method**. Click **Create enrollment QR**. Work-profile codes are valid for **24 hours**
+   and can be retried until they expire; fully-managed codes are valid for **1 hour** and
+   single-use. The page shows the token expiry and method.
 7. Enroll the phone:
    - **Work profile (default):** on the already-set-up phone signed in with a Google
      account, scan the QR with the phone camera and open the enrollment link. Google Play
@@ -174,7 +179,7 @@ it never contacts a phone and is not part of normal operation.)
 | Device policy `appliedVersion` | Remote device `appliedPolicyVersion` when `appliedPolicyName` matches |
 | Enrollment / online status | Remote device `state`, `lastStatusReportTime`, `lastPolicySyncTime` |
 | `ONLINE` | Enrolled, in an active state, and seen within `ONLINE_THRESHOLD_MINUTES` (default 15) |
-| Enrollment token | `enterprise/enrollmentTokens` (`duration: 3600s`, `additionalData: device.id`, `policyName` = the device's published policy or `enterprises/{id}/policies/default`, `oneTimeOnly: false` for work profile (retry until expiry) or `true` for fully managed, `allowPersonalUsage: PERSONAL_USAGE_ALLOWED` for work profile (default) or `PERSONAL_USAGE_DISALLOWED` for fully managed; stored on the device as `enrollmentMode`). Before token creation PRMS checks `policies/default` and creates it with `PATCH` if missing: a newly created enterprise has no policies, and a token whose implicit default policy does not exist makes the phone fail enrollment. |
+| Enrollment token | `enterprise/enrollmentTokens` (`duration: 86400s` for work profile or `3600s` for fully managed, `additionalData: device.id`, `policyName` = the device's published policy or `enterprises/{id}/policies/default`, `oneTimeOnly: false` for work profile (retry until expiry) or `true` for fully managed, `allowPersonalUsage: PERSONAL_USAGE_ALLOWED` for work profile (default) or `PERSONAL_USAGE_DISALLOWED` for fully managed; stored on the device as `enrollmentMode`). Before token creation PRMS checks `policies/default` and creates it with `PATCH` if missing: a newly created enterprise has no policies, and a token whose implicit default policy does not exist makes the phone fail enrollment. |
 | ALLOWED app | `applications[].installType = AVAILABLE` |
 | BLOCKED app | `applications[].installType = BLOCKED` |
 | Strict allowlist on | `playStoreMode = WHITELIST`, `advancedSecurityOverrides.untrustedAppsPolicy = DISALLOW_INSTALL` |
@@ -216,8 +221,8 @@ phone while configuring the rental, or extend the provider to use `FORCE_INSTALL
 | Verify fails with 404 | Enterprise name does not exist in this project or was mistyped. Enterprise names look like `enterprises/LC01234567`. |
 | Google sign-up says the account is already managed or not eligible | Use a Google account not already bound to an Android Enterprise, or bind the existing enterprise name manually. See section 2. |
 | "Complete sign-up" returns 409 `SIGNUP_NOT_STARTED` | The pending sign-up was lost (e.g. server restarted after a database reset, or credentials were changed). Start the sign-up flow again. |
-| QR code expires before use | Tokens last 1 hour (work-profile codes can be retried during that hour; fully-managed codes are single-use). Generate a new QR code on the device page. |
-| Phone shows "Couldn't set up your work profile - contact your IT department" | First check the enterprise actually has `policies/default` (PRMS creates it automatically before issuing a token; an enterprise created before this fix may lack it - generate a new QR once). Then regenerate the QR and try again: work-profile codes can be retried for their full hour. If it still fails, it is device-side: a partial old work profile / previous Android Device Policy state, an app cloner/dual-apps feature, outdated Google Play services, or low storage. Remove any existing work profile, uninstall Android Device Policy, update Google Play services, restart the phone, generate a fresh QR, then use the in-app QR (under "Phone can't scan the QR or setup fails?") or enter the manual code in Android Device Policy. |
+| QR code expires before use | Work-profile codes last 24 hours and can be retried until they expire; fully-managed codes last 1 hour and are single-use. Generate a new QR code on the device page. |
+| Phone shows "Couldn't set up your work profile - contact your IT department" | Check in this order: **(1) Google device quota** - a new Google Cloud project has no device quota until Google approves the initial request made with https://goo.gle/android-enterprise-response (see section 2); without it, every phone fails at this exact step even with a perfect QR. **(2) Enterprise policy** - the enterprise must have `policies/default`; PRMS creates it before issuing a token. **(3) Phone** - remove any old work profile, turn off app cloner/dual-apps, update Google Play services, free storage, restart, then enter the manual code in Android Device Policy or Settings → Google → Set up & restore → Set up your work profile. Some OPPO/ColorOS models do not support work profiles at all; if the Settings path is missing or the same error persists after quota approval and cleanup, use a different phone or fully managed (factory reset). |
 | QR opens "site can't be reached" on the phone | The QR was created for **Fully managed** and scanned on a live phone, or a **Work profile** QR was scanned from inside the Android Device Policy app instead of the camera. Work-profile QRs encode the enrollment link and are meant for the phone camera; fully-managed QRs are only understood by the factory-reset setup wizard. Regenerate the QR with the matching method. |
 | Work profile app cannot reach Google Play / Play Store missing | Work profile enrollment needs Google Play services and the Play Store on the phone (signed in with a Google account). Update Play services, sign in, and install Android Device Policy. |
 | Work profile policy does not control personal apps | Expected: work-profile policies apply to the managed work profile only. Choose **Fully managed - factory reset** if you need whole-device control. |
